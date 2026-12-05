@@ -1,4 +1,4 @@
-import { fetchICSEvents } from './_ics-utils.js';
+import { fetchICSEvents, isPublicEvent } from './_ics-utils.js';
 
 const calendars = [
   {
@@ -101,6 +101,7 @@ export default async function handler(req, res) {
           const data = await response.json();
 
           return (data.items || [])
+            .filter(isPublicEvent)
             .map(event => {
 
               const startValue =

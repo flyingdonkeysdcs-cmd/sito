@@ -6,7 +6,7 @@
    dipende la card "Prossimo evento" in home, che si aspetta solo
    eventi futuri in un elenco corto). */
 
-import { fetchICSEvents } from './_ics-utils.js';
+import { fetchICSEvents, isPublicEvent } from './_ics-utils.js';
 
 const GOOGLE_CALENDAR_SOURCE = {
   name: "Flying Donkeys Events",
@@ -53,6 +53,7 @@ async function fetchGoogleCalendarEvents(timeMin, timeMax) {
   const data = await response.json();
 
   return (data.items || [])
+    .filter(isPublicEvent)
     .map(event => {
       const startValue = event.start?.dateTime || event.start?.date || '';
       const endValue = event.end?.dateTime || event.end?.date || '';
