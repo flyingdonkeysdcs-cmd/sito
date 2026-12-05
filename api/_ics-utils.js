@@ -4,6 +4,20 @@
    Il prefisso "_" esclude questo file dal routing di Vercel: non è
    un endpoint, solo un modulo condiviso. */
 
+/*
+ * Filtro per gli eventi restituiti dall'API Google Calendar: scarta gli
+ * eventi annullati e quelli impostati su "Privato"/"Confidenziale".
+ * Con la sola API key Google restituisce gli eventi privati senza
+ * titolo (solo "occupato"): senza questo filtro comparirebbero sul sito
+ * con l'etichetta generica del calendario.
+ */
+export function isPublicEvent(event) {
+  if (!event || event.status === 'cancelled') return false;
+  if (event.visibility === 'private' || event.visibility === 'confidential') return false;
+  if (!String(event.summary || '').trim()) return false;
+  return true;
+}
+
 function unfoldICS(text) {
   // Le righe continuano se iniziano con uno spazio o un tab.
   return text.replace(/\r\n[ \t]/g, '').replace(/\n[ \t]/g, '');
