@@ -26,7 +26,8 @@ const SHEET_NAMES = {
   medalRules: 'RegoleMedaglie',
   missions: 'AAR',
   flights: 'VoliDCS',
-  pilotUcids: 'PilotiUCID'
+  pilotUcids: 'PilotiUCID',
+  medalAnnouncements: 'MedaglieAnnunciate'
 };
 
 /* Stessi calendari letti da api/calendar-events.js sul sito */
@@ -60,6 +61,17 @@ function doPost(e) {
 
   try {
     const result = routeAction(action, payload);
+
+    /* Dopo le modifiche che possono far guadagnare medaglie:
+       annuncio su Discord (un errore qui non blocca il salvataggio) */
+    if (MEDAL_CHECK_ACTIONS.includes(action)) {
+      try {
+        announceNewMedals();
+      } catch (error) {
+        console.error('Annunci medaglie: ' + error);
+      }
+    }
+
     return jsonResponse({ ok: true, data: result });
 
   } catch (error) {
@@ -615,7 +627,8 @@ const FLIGHT_HEADERS = [
   'Sortite', 'Ore di volo', 'Decolli', 'Atterraggi', 'Appontaggi',
   'Kill aerei', 'Kill elicotteri', 'Kill terra', 'Kill navi',
   'Kill strutture', 'Kill PvP', 'Morti', 'Eiezioni', 'Schianti',
-  'Fuoco amico', 'Velivoli', 'Fonte'
+  'Fuoco amico', 'Velivoli', 'Fonte',
+  'Rifornimenti in volo', 'Contatti tanker', 'Minuti al tanker'
 ];
 
 const UCID_HEADERS = ['UCID', 'Pilota', 'Ultimo nome in gioco', 'Aggiornato'];
@@ -761,7 +774,10 @@ function importFlightStats(payload) {
       'Schianti': Number(row.schianti) || 0,
       'Fuoco amico': Number(row.fuocoAmico) || 0,
       'Velivoli': String(row.velivoli || ''),
-      'Fonte': String(payload.fonte || 'Server FD')
+      'Fonte': String(payload.fonte || 'Server FD'),
+      'Rifornimenti in volo': Number(row.rifornimenti) || 0,
+      'Contatti tanker': Number(row.contattiTanker) || 0,
+      'Minuti al tanker': Number(row.minutiTanker) || 0
     }));
 
     const replaced = rewriteFlightRows(sheet, id => id !== missionId, newRows);
@@ -1382,4 +1398,382 @@ function publishToInstagram(config, imageUrl, caption) {
     access_token: config.pageToken
   });
   return published.id;
+}
+
+
+/* ----------------------------------------------------------
+   ANNUNCI MEDAGLIE SU DISCORD
+
+   Ricalcola le medaglie di tutti i piloti con le stesse regole
+   della pagina pilota (pilota.js, sezione 5b) e annuncia su
+   Discord quelle nuove, con nastrino e immagine della medaglia.
+
+   Configurazione (vedi admin/ISTRUZIONI-DISCORD.md):
+     - Proprietà dello script DISCORD_WEBHOOK_URL: l'URL del
+       webhook del canale Discord (senza, non succede nulla)
+     - Proprietà dello script DISCORD_ROLE_IDS: ID dei ruoli da
+       taggare (PILOTA, CADETTO), separati da virgola
+     - eseguire una volta installMedalTrigger() per il controllo
+       orario (copre le modifiche fatte a mano nel foglio)
+
+   Il foglio "MedaglieAnnunciate" ricorda cosa è già stato
+   annunciato. Al primo avvio viene riempito con le medaglie
+   attuali SENZA annunciarle. Una medaglia viene annunciata
+   una sola volta per pilota, anche se la perde e la riprende.
+
+   ATTENZIONE: se si modifica la logica delle medaglie in
+   pilota.js va aggiornata anche qui.
+   ---------------------------------------------------------- */
+
+const MEDAL_CHECK_ACTIONS = [
+  'saveRosterPilot', 'recordAttendance', 'saveMedalRule', 'importFlightStats'
+];
+
+const MEDAL_SITE_URL = 'https://www.flyingdonkeysvirtualsquadron.it';
+const MEDAL_MAX_PER_RUN = 15;          // il resto al giro successivo
+const MEDAL_ANNOUNCE_HEADERS = ['Pilota', 'Medaglia', 'Titolo', 'Annunciata il'];
+
+/* Uguali a pilota.js */
+const MEDAL_SPECIAL = ['FCR_VET', 'ASTRA', 'ASTRA_MAJ'];
+const MEDAL_ASTRA_STAT = 'Record Altitudine di Squadriglia';
+const MEDAL_ASTRA_MIN = 65000;
+
+/* Totali di volo usabili nelle regole (FLIGHT_GROUPS in pilota.js) */
+const MEDAL_FLIGHT_COLUMNS = [
+  ['Ore di Volo', 'Ore di volo'],
+  ['Sortite', 'Sortite'],
+  ['Rifornimenti in Volo', 'Rifornimenti in volo'],
+  ['Contatti Tanker', 'Contatti tanker'],
+  ['Tempo al Tanker', 'Minuti al tanker'],
+  ['Decolli', 'Decolli'],
+  ['Atterraggi', 'Atterraggi'],
+  ['Appontaggi', 'Appontaggi'],
+  ['Aerei Abbattuti', 'Kill aerei'],
+  ['Elicotteri Abbattuti', 'Kill elicotteri'],
+  ['Mezzi di Terra Distrutti', 'Kill terra'],
+  ['Navi Affondate', 'Kill navi'],
+  ['Strutture Distrutte', 'Kill strutture'],
+  ['Vittorie PvP', 'Kill PvP'],
+  ['Abbattimenti Subiti', 'Morti'],
+  ['Eiezioni', 'Eiezioni'],
+  ['Schianti', 'Schianti']
+];
+
+
+function medalNormalize(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function medalNumber(value) {
+  const number = Number(String(value || '').replace(',', '.'));
+  return isNaN(number) ? 0 : number;
+}
+
+function medalIsTrue(value) {
+  return ['TRUE', 'VERO'].includes(String(value || '').trim().toUpperCase());
+}
+
+
+/* Regole dal foglio RegoleMedaglie (stesse colonne di pilota.js) */
+function readMedalRulesForAnnouncements() {
+  return getSheet(SHEET_NAMES.medalRules).getDataRange().getDisplayValues()
+    .slice(1)
+    .map(row => ({
+      med:               String(row[0] || '').trim(),
+      statistica:        String(row[1] || '').trim(),
+      tipo:              String(row[2] || '').trim().toUpperCase(),
+      valore:            String(row[3] || '').trim(),
+      img:               String(row[5] || '').trim(),
+      descrizione:       String(row[6] || '').trim(),
+      immagineDettaglio: String(row[7] || '').trim(),
+      titolo:            String(row[8] || '').trim()
+    }));
+}
+
+
+/* Roster come lo legge il sito (valori formattati), con in coda le
+   colonne "virtuali" dei totali di volo di ogni pilota */
+function readRosterForAnnouncements() {
+  const values = getSheet(SHEET_NAMES.roster).getDataRange().getDisplayValues();
+  const headers = values[0].map(h => String(h || '').trim());
+  const rows = values.slice(1).filter(row => String(row[0] || '').trim() !== '');
+
+  const flightSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.flights);
+  if (!flightSheet) return { headers, rows };
+
+  const flightValues = flightSheet.getDataRange().getDisplayValues();
+  const flightHeaders = flightValues[0].map(h => String(h || '').trim());
+  const pilotIndex = flightHeaders.indexOf('Pilota');
+  if (pilotIndex === -1) return { headers, rows };
+
+  const totals = {};
+  flightValues.slice(1).forEach(row => {
+    const pilot = medalNormalize(row[pilotIndex]);
+    if (!pilot) return;
+    totals[pilot] = totals[pilot] || {};
+    MEDAL_FLIGHT_COLUMNS.forEach(([, key]) => {
+      const index = flightHeaders.indexOf(key);
+      if (index !== -1) totals[pilot][key] = (totals[pilot][key] || 0) + medalNumber(row[index]);
+    });
+  });
+
+  return {
+    headers: headers.concat(MEDAL_FLIGHT_COLUMNS.map(([label]) => label)),
+    rows: rows.map(row => {
+      const t = totals[medalNormalize(row[0])];
+      return row.concat(MEDAL_FLIGHT_COLUMNS.map(([, key]) =>
+        t ? String(Math.round((t[key] || 0) * 100) / 100) : ''
+      ));
+    })
+  };
+}
+
+
+/* Stessa logica di computeEarnedMedals in pilota.js */
+function computeMedalsForPilot(headers, allRows, rules, pilotRow) {
+  const valStat = (name, row) => {
+    const index = headers.findIndex(h => medalNormalize(h) === medalNormalize(name));
+    return index >= 0 ? String((row || pilotRow)[index] || '').trim() : '';
+  };
+
+  const medals = [];
+
+  const isVet =
+    medalNormalize(valStat('Livello Pilota')) === 'fcr' &&
+    medalNumber(valStat('Anni di Attività')) >= 4;
+
+  const qualifications = [
+    valStat('Aereo Principale'), valStat('Aereo Secondario'), valStat('Aereo WW2')
+  ].filter(Boolean);
+
+  rules.forEach(rule => {
+    if (!rule.med || !rule.img || !rule.statistica) return;
+    if (MEDAL_SPECIAL.includes(rule.med)) return;
+    if (!rule.tipo.includes('BOOL') && !rule.tipo.includes('TESTO')) return;
+    if (rule.med === 'FCR' && isVet) return;
+
+    const dato = valStat(rule.statistica);
+
+    if (rule.tipo.includes('BOOL') && medalIsTrue(dato)) medals.push(rule);
+
+    if (rule.tipo.includes('TESTO')) {
+      if (rule.tipo.includes('BADGE')) {
+        if (qualifications.some(a => medalNormalize(a) === medalNormalize(rule.valore))) medals.push(rule);
+      } else if (medalNormalize(dato) === medalNormalize(rule.valore)) {
+        medals.push(rule);
+      }
+    }
+  });
+
+  if (isVet) {
+    const fcrVet = rules.find(rule => rule.med === 'FCR_VET');
+    if (fcrVet && fcrVet.img) medals.unshift(fcrVet);
+  }
+
+  const numericStats = Array.from(new Set(
+    rules.filter(rule => rule.statistica && rule.tipo.includes('NUM')).map(rule => rule.statistica)
+  ));
+
+  numericStats.forEach(statistica => {
+    const value = medalNumber(valStat(statistica));
+    const best = rules
+      .filter(rule =>
+        medalNormalize(rule.statistica) === medalNormalize(statistica) &&
+        rule.tipo.includes('NUM') &&
+        medalNumber(rule.valore) <= value
+      )
+      .sort((a, b) => medalNumber(b.valore) - medalNumber(a.valore))[0];
+
+    if (best && best.img) medals.push(best);
+  });
+
+  const astraValue = medalNumber(valStat(MEDAL_ASTRA_STAT));
+  const astraValues = allRows.map(row => medalNumber(valStat(MEDAL_ASTRA_STAT, row))).filter(v => v > 0);
+  const astraMax = astraValues.length ? Math.max.apply(null, astraValues) : 0;
+
+  if (astraValue >= MEDAL_ASTRA_MIN) {
+    const code = astraValue === astraMax ? 'ASTRA_MAJ' : 'ASTRA';
+    const astraRule = rules.find(rule => rule.med === code);
+    if (astraRule && astraRule.img) medals.push(astraRule);
+  }
+
+  return medals;
+}
+
+
+/* Tutte le medaglie attuali: [{ pilota, rule }] */
+function computeAllMedals() {
+  const roster = readRosterForAnnouncements();
+  const rules = readMedalRulesForAnnouncements();
+  const result = [];
+
+  roster.rows.forEach(row => {
+    const pilota = String(row[0] || '').trim();
+    computeMedalsForPilot(roster.headers, roster.rows, rules, row)
+      .forEach(rule => result.push({ pilota, rule }));
+  });
+
+  return result;
+}
+
+
+function medalAbsoluteUrl(value) {
+  const url = String(value || '').trim();
+  if (!url || ['-', 'n/a', 'na', 'null', 'undefined'].includes(url.toLowerCase())) return '';
+  if (/^https?:\/\//i.test(url)) return url;
+  return MEDAL_SITE_URL + '/' + url.replace(/^\.?\//, '');
+}
+
+
+/* ID numerici dei ruoli Discord da taggare (proprietà DISCORD_ROLE_IDS) */
+function getDiscordRoleIds() {
+  const raw = PropertiesService.getScriptProperties().getProperty('DISCORD_ROLE_IDS') || '';
+  return raw.split(/[\s,;]+/).map(id => id.replace(/[^0-9]/g, '')).filter(Boolean);
+}
+
+
+function postMedalToDiscord(webhookUrl, pilota, rule, options) {
+  const roleIds = options && options.noMentions ? [] : getDiscordRoleIds();
+  const mentions = roleIds.map(id => '<@&' + id + '>').join(' ');
+
+  const kind = rule.tipo.includes('WINGS')
+    ? 'il brevetto'
+    : rule.tipo.includes('BADGE') ? "l'abilitazione" : 'la medaglia';
+
+  const title = (rule.titolo || rule.med).trim();
+  const ribbon = medalAbsoluteUrl(rule.img);
+  const medal = medalAbsoluteUrl(rule.immagineDettaglio);
+  const pilotUrl = MEDAL_SITE_URL + '/pilota.html?nome=' + encodeURIComponent(pilota);
+
+  const embed = {
+    title: '🎖️ ' + pilota + ' ha ottenuto ' + kind + ' ' + title,
+    url: pilotUrl,
+    description: (rule.descrizione || '').slice(0, 1000),
+    color: 0x00d9ff,
+    footer: { text: 'Flying Donkeys Virtual Squadron' },
+    timestamp: new Date().toISOString()
+  };
+
+  if (ribbon) embed.thumbnail = { url: ribbon };
+  if (medal) embed.image = { url: medal };
+  else if (ribbon) embed.image = { url: ribbon };
+
+  const response = UrlFetchApp.fetch(webhookUrl, {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify({
+      username: 'Flying Donkeys',
+      content: (mentions ? mentions + '\n' : '') +
+        '**' + pilota + '** ha ottenuto ' + kind + ' **' + title + '**!',
+      embeds: [embed],
+      /* Solo i ruoli configurati possono essere taggati */
+      allowed_mentions: { parse: [], roles: roleIds }
+    }),
+    muteHttpExceptions: true
+  });
+
+  const code = response.getResponseCode();
+  if (code >= 300) throw new Error('Discord ha risposto ' + code + ': ' + response.getContentText().slice(0, 200));
+}
+
+
+/* Confronta le medaglie attuali con quelle già annunciate e annuncia
+   le nuove. Restituisce { announced, pending, seeded } */
+function announceNewMedals() {
+  const webhookUrl = PropertiesService.getScriptProperties().getProperty('DISCORD_WEBHOOK_URL');
+  if (!webhookUrl) return { announced: 0, pending: 0, seeded: false };
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return { announced: 0, pending: 0, seeded: false };
+
+  try {
+    const spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
+    let sheet = spreadsheet.getSheetByName(SHEET_NAMES.medalAnnouncements);
+    const firstRun = !sheet;
+
+    if (firstRun) {
+      sheet = ensureSheetWithHeaders(SHEET_NAMES.medalAnnouncements, MEDAL_ANNOUNCE_HEADERS);
+    }
+
+    const known = new Set(
+      sheet.getDataRange().getDisplayValues().slice(1)
+        .map(row => medalNormalize(row[0]) + '|' + medalNormalize(row[1]))
+    );
+
+    const fresh = computeAllMedals().filter(item =>
+      !known.has(medalNormalize(item.pilota) + '|' + medalNormalize(item.rule.med))
+    );
+
+    const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd/MM/yyyy HH:mm');
+
+    /* Primo avvio: registra tutto senza annunciare */
+    if (firstRun) {
+      if (fresh.length) {
+        sheet.getRange(2, 1, fresh.length, 4).setValues(
+          fresh.map(item => [item.pilota, item.rule.med, item.rule.titolo, 'già posseduta'])
+        );
+      }
+      return { announced: 0, pending: 0, seeded: true };
+    }
+
+    let announced = 0;
+
+    for (const item of fresh.slice(0, MEDAL_MAX_PER_RUN)) {
+      postMedalToDiscord(webhookUrl, item.pilota, item.rule);
+      sheet.appendRow([item.pilota, item.rule.med, item.rule.titolo, today]);
+      announced++;
+      Utilities.sleep(1200); // limite di Discord: pochi messaggi al secondo
+    }
+
+    return { announced, pending: fresh.length - announced, seeded: false };
+
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+/* Da eseguire UNA volta dall'editor: controllo ogni ora */
+function installMedalTrigger() {
+  ScriptApp.getProjectTriggers()
+    .filter(t => t.getHandlerFunction() === 'announceNewMedals')
+    .forEach(t => ScriptApp.deleteTrigger(t));
+
+  ScriptApp.newTrigger('announceNewMedals').timeBased().everyHours(1).create();
+  return announceNewMedals();
+}
+
+
+/* Da eseguire dall'editor per provare il webhook (messaggio di prova).
+   Non tagga i ruoli; per provare anche i tag: testDiscordWebhookWithRoles */
+function testDiscordWebhookWithRoles() {
+  testDiscordWebhook(true);
+}
+
+function testDiscordWebhook(withRoles) {
+  const webhookUrl = PropertiesService.getScriptProperties().getProperty('DISCORD_WEBHOOK_URL');
+  if (!webhookUrl) throw new Error('Manca la proprietà DISCORD_WEBHOOK_URL');
+
+  const rule = readMedalRulesForAnnouncements().find(r => r.img) || { med: 'TEST', tipo: '', titolo: 'Prova' };
+  postMedalToDiscord(webhookUrl, 'Pilota di prova', Object.assign({}, rule, {
+    descrizione: 'Messaggio di prova degli annunci medaglie: se lo vedi, il collegamento funziona.'
+  }), { noMentions: withRoles !== true });
+}
+
+
+/* Anteprima dall'editor: cosa verrebbe annunciato, senza inviare */
+function previewMedalAnnouncements() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.medalAnnouncements);
+  const known = new Set(
+    sheet ? sheet.getDataRange().getDisplayValues().slice(1)
+      .map(row => medalNormalize(row[0]) + '|' + medalNormalize(row[1])) : []
+  );
+
+  const fresh = computeAllMedals()
+    .filter(item => !known.has(medalNormalize(item.pilota) + '|' + medalNormalize(item.rule.med)))
+    .map(item => item.pilota + ' -> ' + item.rule.med + ' (' + item.rule.titolo + ')');
+
+  console.log(sheet ? fresh.join('\n') || 'Nessuna medaglia nuova.' :
+    'Primo avvio: ' + fresh.length + ' medaglie verrebbero registrate senza annunci.');
+  return fresh;
 }

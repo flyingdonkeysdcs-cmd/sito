@@ -15,7 +15,9 @@ Server DCS (FDStats.lua) ──► file .json ──► Portale admin ──► 
    ```
    `<cartella del server>` è quella usata dal server dedicato: sul server della squadriglia è `DCS.dcs_serverrelease`. Se la cartella `Hooks` non esiste, creala.
 3. Riavvia il server DCS.
-4. Per controllare che lo script sia attivo, apri `Saved Games\<cartella del server>\Logs\dcs.log` e cerca la riga `FDSTATS ... FDStats v1 caricato`.
+4. Per controllare che lo script sia attivo, apri `Saved Games\<cartella del server>\Logs\dcs.log` e cerca la riga `FDSTATS ... FDStats v2 caricato`. All'avvio di ogni missione compare anche `Conteggio rifornimenti in volo attivo`.
+
+**Aggiornamento alla v2 (rifornimenti in volo):** basta sostituire il file `FDStats.lua` con quello nuovo e riavviare il server. I dati già registrati restano validi.
 
 Lo script funziona solo sul server: se un giocatore lo installa sul proprio PC per errore non fa nulla.
 
@@ -47,7 +49,8 @@ Se due piloti caricano il Tacview della stessa missione, i dati vengono sostitui
 **Precisione.** Il Tacview di DCS contiene solo le posizioni degli oggetti, quindi tutto viene dedotto dai movimenti:
 - ore di volo, decolli, atterraggi e appontaggi sono affidabili;
 - le kill sono attribuite a chi ha lanciato l'arma esplosa vicino al bersaglio poco prima che sparisse: qualcuna può mancare o essere sbagliata;
-- un aereo sparito in quota conta come abbattuto, uno sparito vicino al suolo senza essere colpito come schianto; le eiezioni si riconoscono dal paracadute.
+- un aereo sparito in quota conta come abbattuto, uno sparito vicino al suolo senza essere colpito come schianto; le eiezioni si riconoscono dal paracadute;
+- un rifornimento viene contato quando un aereo resta per qualche secondo a meno di 35 m da un tanker (KC-135, KC-130, S-3B, IL-78…): i rifornimenti sono abbastanza affidabili, il numero di contatti è una stima.
 
 ## 3. Cosa viene registrato
 
@@ -60,6 +63,9 @@ Se due piloti caricano il Tacview della stessa missione, i dati vengono sostitui
 | Appontaggi | atterraggi su una nave (portaerei, LHA, ponti di volo) |
 | Kill | divise in aerei, elicotteri, mezzi di terra, navi e strutture; "PvP" se la vittima era un giocatore |
 | Morti, eiezioni, schianti | eventi di DCS |
+| Rifornimenti in volo | ogni sessione al tanker; più contatti a meno di 5 minuti l'uno dall'altro contano come un solo rifornimento |
+| Contatti tanker | ogni aggancio della sonda o del boom (evento di rifornimento di DCS) |
+| Tempo al tanker | tempo totale passato agganciati |
 | Fuoco amico | colpi o abbattimenti contro la propria coalizione (non contano come kill) |
 
 ## 4. Fogli Google
@@ -75,7 +81,7 @@ Il foglio Google è leggibile pubblicamente (il sito lo legge da lì), quindi an
 
 I totali di volo si possono usare nel foglio **RegoleMedaglie** come qualsiasi altra statistica, con tipo `NUM`. Nomi delle statistiche disponibili:
 
-`Ore di Volo`, `Sortite`, `Decolli`, `Atterraggi`, `Appontaggi`, `Aerei Abbattuti`, `Elicotteri Abbattuti`, `Mezzi di Terra Distrutti`, `Navi Affondate`, `Strutture Distrutte`, `Vittorie PvP`, `Abbattimenti Subiti`, `Eiezioni`, `Schianti`
+`Ore di Volo`, `Sortite`, `Decolli`, `Atterraggi`, `Appontaggi`, `Aerei Abbattuti`, `Elicotteri Abbattuti`, `Mezzi di Terra Distrutti`, `Navi Affondate`, `Strutture Distrutte`, `Vittorie PvP`, `Abbattimenti Subiti`, `Eiezioni`, `Schianti`, `Rifornimenti in Volo`, `Contatti Tanker`, `Tempo al Tanker` (in minuti)
 
 Per esempio, una regola `NUM` su `Appontaggi` con valore `50` assegna la medaglia dal cinquantesimo appontaggio.
 

@@ -17,6 +17,8 @@
        al punto di lancio); se poco dopo sparisce, la kill va a
        quel tiratore
      - eiezioni: paracadutista comparso vicino a un aereo
+     - rifornimenti: aereo rimasto a pochi metri da un tanker
+       (contatto); contatti vicini nel tempo = un rifornimento
    Sono stime: possono sfuggire o sbagliare alcune kill.
 
    Esposto come oggetto globale FDTacview:
@@ -43,6 +45,13 @@ const FDTacview = (() => {
   const EJECT_LATE_RADIUS = 4000;  // aereo sparito da poco: il paracadute
   const EJECT_LATE_SECONDS = 20;   // compare qualche secondo dopo, più in là
   const CRASH_MAX_AGL = 50;        // sparito sotto questa quota: schianto
+  const AAR_CONTACT_DISTANCE = 35; // entro questa distanza dal tanker...
+  const AAR_CONTACT_HOLD = 5;      // ...per almeno 5 s = contatto
+  const AAR_RELEASE_DISTANCE = 50; // oltre questa distanza = sganciato
+  const AAR_NEW_REFUEL_GAP = 300;  // 5 minuti senza contatti = nuovo rifornimento
+
+  /* Tanker riconosciuti dal tipo DCS */
+  const TANKER_NAME = /^(KC-?135|KC135MPRS|KC-?130|KC-?10|IL-78|S-3B Tanker|A-6E.*Tanker|MQ-25)/i;
 
 
   /* ---------- Tipi di oggetto ---------- */
@@ -125,7 +134,10 @@ const FDTacview = (() => {
           ejections: 0,
           crashes: 0,
           friendlyFire: 0,
-          teamKills: 0
+          teamKills: 0,
+          refuels: 0,
+          refuelContacts: 0,
+          refuelSeconds: 0
         };
         players.set(name, rec);
       }
@@ -257,6 +269,52 @@ const FDTacview = (() => {
     }
 
 
+    /* ---------- Rifornimento in volo ---------- */
+
+    const tankers = new Set();
+
+    function updateRefuel(obj) {
+      if (!obj.pilot || tankers.has(obj) || !obj.airborne || obj.x === undefined) return;
+
+      let nearest = Infinity;
+      for (const tanker of tankers) {
+        if (tanker.x === undefined) continue;
+        nearest = Math.min(nearest, distance3d(obj, tanker));
+      }
+
+      const a = obj.aar || (obj.aar = { connected: false, closeSince: undefined, lastStop: -Infinity });
+
+      if (!a.connected) {
+        if (nearest > AAR_CONTACT_DISTANCE) {
+          a.closeSince = undefined;
+          return;
+        }
+        if (a.closeSince === undefined) a.closeSince = time;
+        if (time - a.closeSince < AAR_CONTACT_HOLD) return;
+
+        a.connected = true;
+        const rec = playerRecord(obj.pilot);
+        rec.refuelContacts++;
+        if (a.closeSince - a.lastStop > AAR_NEW_REFUEL_GAP) rec.refuels++;
+        return;
+      }
+
+      if (nearest > AAR_RELEASE_DISTANCE) {
+        a.connected = false;
+        a.lastStop = time;
+        playerRecord(obj.pilot).refuelSeconds += time - a.closeSince;
+        a.closeSince = undefined;
+      }
+    }
+
+    function closeRefuel(obj) {
+      if (obj.aar && obj.aar.connected && obj.pilot) {
+        playerRecord(obj.pilot).refuelSeconds += time - obj.aar.closeSince;
+        obj.aar.connected = false;
+      }
+    }
+
+
     /* ---------- Armi e colpi ---------- */
 
     function findShooter(weapon) {
@@ -295,6 +353,8 @@ const FDTacview = (() => {
     function removeObject(obj) {
       objects.delete(obj.id);
       ships.delete(obj);
+      tankers.delete(obj);
+      closeRefuel(obj);
 
       if (isWeapon(obj.cat)) {
         weaponImpact(obj);
@@ -435,11 +495,15 @@ const FDTacview = (() => {
 
       if (isNew) {
         if (obj.cat === 'ship') ships.add(obj);
+        if (isFlying(obj.cat) && TANKER_NAME.test(obj.name || '')) tankers.add(obj);
         if (isWeapon(obj.cat)) obj.shooter = findShooter(obj);
         if (obj.cat === 'parachutist') parachuteSpawned(obj);
       }
 
-      if (isFlying(obj.cat)) updateFlightState(obj);
+      if (isFlying(obj.cat)) {
+        updateFlightState(obj);
+        if (tankers.size) updateRefuel(obj);
+      }
     }
 
     function line(raw) {
@@ -474,7 +538,10 @@ const FDTacview = (() => {
 
     function finish() {
       for (const obj of objects.values()) {
-        if (isFlying(obj.cat)) endFlight(obj, time);
+        if (isFlying(obj.cat)) {
+          endFlight(obj, time);
+          closeRefuel(obj);
+        }
       }
 
       const recorded = header.recordingTime ? new Date(header.recordingTime) : new Date();
@@ -484,7 +551,7 @@ const FDTacview = (() => {
       const safeTitle = (header.title || 'Missione').replace(/[^\w-]+/g, '_').slice(0, 60);
 
       const playersList = [...players.values()].filter(rec =>
-        rec.sorties || rec.takeoffs || rec.landings || rec.deaths || rec.crashes ||
+        rec.sorties || rec.takeoffs || rec.landings || rec.deaths || rec.crashes || rec.refuelContacts ||
         Object.values(rec.kills).some(Boolean)
       );
 

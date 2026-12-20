@@ -343,7 +343,7 @@
   </div>
 </div>
 
-<script src="/admin/tacview.js?v=1"></script>
+<script src="/admin/tacview.js?v=2"></script>
 <script>
 (() => {
 
@@ -2064,6 +2064,9 @@
       eiezioni: player.ejections || 0,
       schianti: player.crashes || 0,
       fuocoAmico: (player.friendlyFire || 0) + (player.teamKills || 0),
+      rifornimenti: player.refuels || 0,
+      contattiTanker: player.refuelContacts || 0,
+      minutiTanker: Math.round((player.refuelSeconds || 0) / 60),
       velivoli: Object.entries(aircraft)
         .filter(([, s]) => s > 0)
         .map(([type, s]) => `${type}=${round2(s / 3600)}`)
@@ -2154,6 +2157,7 @@
             <td class="num">${t.decolli} / ${t.atterraggi} / ${t.appontaggi}</td>
             <td class="num">${t.killAerei} / ${t.killElicotteri} / ${t.killTerra} / ${t.killNavi}</td>
             <td class="num">${t.morti} / ${t.eiezioni}</td>
+            <td class="num">${t.rifornimenti} / ${t.contattiTanker}</td>
           </tr>
         `;
       }).join('');
@@ -2167,9 +2171,9 @@
             <table>
               <tr>
                 <th>Nome in gioco</th><th>Pilota roster</th><th>Ore</th><th>Sortite</th>
-                <th>Dec / Att / App</th><th>Kill A / E / T / N</th><th>Morti / Eiez.</th>
+                <th>Dec / Att / App</th><th>Kill A / E / T / N</th><th>Morti / Eiez.</th><th>AAR / Contatti</th>
               </tr>
-              ${rows || '<tr><td colspan="7" class="muted">Nessun pilota ha volato in questa missione.</td></tr>'}
+              ${rows || '<tr><td colspan="8" class="muted">Nessun pilota ha volato in questa missione.</td></tr>'}
             </table>
           </div>
           <div class="toolbar" style="margin:12px 0 0;">

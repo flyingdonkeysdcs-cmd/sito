@@ -427,6 +427,14 @@ document.addEventListener('DOMContentLoaded', () => {
       ]
     },
     {
+      title: 'Rifornimento in Volo',
+      items: [
+        { label: 'Rifornimenti in Volo', key: 'Rifornimenti in volo' },
+        { label: 'Contatti Tanker',      key: 'Contatti tanker' },
+        { label: 'Tempo al Tanker',      key: 'Minuti al tanker', minutes: true }
+      ]
+    },
+    {
       title: 'Combattimento',
       items: [
         { label: 'Aerei Abbattuti',          key: 'Kill aerei' },
@@ -458,6 +466,20 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   /* Somma le righe VoliDCS del pilota: { totals, aircraft, latest } */
+  /* "20/12/2026" -> numero confrontabile (20261220) */
+  function dateKey(value) {
+    const m = String(value || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    return m ? Number(m[3]) * 10000 + Number(m[2]) * 100 + Number(m[1]) : 0;
+  }
+
+  /* Data della prima missione registrata in assoluto (tutti i piloti) */
+  function firstRecordedDate(flightRows) {
+    return flightRows
+      .map(row => String(row.Data || '').trim())
+      .filter(date => dateKey(date))
+      .sort((a, b) => dateKey(a) - dateKey(b))[0] || '';
+  }
+
   function sumFlightStats(flightRows) {
     const rows = flightRows.filter(
       row => normalize(row.Pilota) === normalize(selectedPilot)
@@ -488,7 +510,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const hasTacview = rows.some(row => normalize(row.Fonte) === 'tacview');
 
-    return { totals, aircraft, latest, hasTacview };
+    return { totals, aircraft, latest, hasTacview, since: firstRecordedDate(flightRows) };
   }
 
   function renderFlightStats(summary) {
@@ -501,11 +523,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const groupsHtml = FLIGHT_GROUPS.map(group => {
       const rows = group.items.map(item => {
         const value = summary.totals[item.key] || 0;
-        return logRow(
-          item.label,
-          item.hours ? formatFlightHours(value) : String(Math.round(value)),
-          value ? '' : 'is-zero'
-        );
+        let text = String(Math.round(value));
+        if (item.hours) text = formatFlightHours(value);
+        if (item.minutes) text = formatFlightHours(value / 60);
+
+        return logRow(item.label, text, value ? '' : 'is-zero');
       }).join('');
 
       return logPanel(group.title, rows);
@@ -524,7 +546,8 @@ document.addEventListener('DOMContentLoaded', () => {
       const source = summary.hasTacview
         ? 'Registrate dal server DCS della squadriglia e dai Tacview delle missioni su altri server (kill e perdite da Tacview sono stime). '
         : 'Registrate automaticamente dal server DCS della squadriglia. ';
-      note.textContent = source + `Ultima missione: ${summary.latest.Data || ''}${missione}.`;
+      const since = summary.since ? `Dati raccolti dal ${summary.since}. ` : '';
+      note.textContent = source + since + `Ultima missione: ${summary.latest.Data || ''}${missione}.`;
     }
 
     section.hidden = false;
@@ -611,6 +634,10 @@ document.addEventListener('DOMContentLoaded', () => {
        2. regole BOOL / TESTO, nell'ordine del foglio
        3. regole NUM: solo il livello più alto per statistica
        4. Per Aspera ad Astra
+
+     ATTENZIONE: la stessa logica è copiata in admin/AppsScript.gs
+     (computeMedalsForPilot) per gli annunci su Discord: se si
+     cambia qui, va cambiata anche lì.
   ------------------------------------------------ */
 
   function computeEarnedMedals(statsRows, rules, pilotRow) {

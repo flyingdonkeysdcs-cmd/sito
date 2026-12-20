@@ -9,7 +9,8 @@
     registra, per ogni pilota collegato al server (riconosciuto
     dall'UCID dell'account DCS, non dal nome), ore di volo per
     velivolo, sortite, decolli, atterraggi, appontaggi, kill per
-    categoria, morti, eiezioni, schianti e fuoco amico.
+    categoria, morti, eiezioni, schianti, fuoco amico e
+    rifornimenti in volo (rifornimenti, contatti e tempo al tanker).
 
   Dove scrive:
     <Saved Games>\<cartella del server>\Logs\FD-Stats\
@@ -24,7 +25,9 @@
   ========================================================== ]]
 
 local FDStats = {
-  VERSION = 1,
+  VERSION = 2,
+  AAR_POLL_INTERVAL = 30, -- secondi reali tra una lettura e l'altra dei rifornimenti
+  AAR_NEW_REFUEL_GAP = 300, -- sganciato per più di 5 minuti = nuovo rifornimento
   SAVE_INTERVAL = 300,   -- secondi reali tra un salvataggio e l'altro
   FOLDER = 'Logs\\FD-Stats\\'
 }
@@ -36,6 +39,9 @@ local live = {}          -- stato per playerID: velivolo, slot, decollo
 local typeCache = {}     -- typeName -> categoria
 local shipCache = {}     -- nome base -> true/false (portaerei/nave)
 local lastSave = 0
+local aarInstalled = false
+local aarLastPoll = 0
+local aarAttempts = 0
 local dirty = false
 
 
@@ -167,9 +173,13 @@ local function newSession()
     mission = missionName,
     theatre = theatre,
     start = os.date('%Y-%m-%d %H:%M:%S'),
-    players = {}
+    players = {},
+    nameToUcid = {}
   }
   live = {}
+  aarInstalled = false
+  aarAttempts = 0
+  aarLastPoll = 0
   dirty = false
   lastSave = os.time()
 
@@ -199,12 +209,16 @@ local function getRecord(id)
       ejections = 0,
       crashes = 0,
       friendlyFire = 0,
-      teamKills = 0
+      teamKills = 0,
+      refuels = 0,         -- rifornimenti in volo
+      refuelContacts = 0,  -- agganci (sonda/boom)
+      refuelSeconds = 0    -- tempo agganciato al tanker
     }
     session.players[ucid] = rec
   end
 
   rec.name = playerInfo(id, 'name') or rec.name
+  if rec.name ~= '' then session.nameToUcid[rec.name] = ucid end
   dirty = true
   return rec
 end
@@ -280,6 +294,110 @@ end
 
 
 --[[ ----------------------------------------------------------
+  RIFORNIMENTI IN VOLO
+  Gli eventi di rifornimento esistono solo nell'ambiente della
+  missione: lì viene registrato un piccolo gestore che conta,
+  per nome del giocatore, agganci e tempo agganciato. Lo script
+  li legge ogni 30 secondi e li riporta sull'UCID del pilota.
+  Più agganci a meno di 5 minuti l'uno dall'altro = un solo
+  rifornimento.
+  ---------------------------------------------------------- ]]
+
+local AAR_INSTALL = string.format([[
+  if not FDStatsAAR then
+    FDStatsAAR = { players = {} }
+    local handler = {}
+    function handler:onEvent(e)
+      if not e then return end
+      local started = e.id == world.event.S_EVENT_REFUELING
+      local stopped = e.id == world.event.S_EVENT_REFUELING_STOP
+      if not started and not stopped then return end
+      local unit = e.initiator
+      if not unit or not unit.getPlayerName then return end
+      local ok, name = pcall(unit.getPlayerName, unit)
+      if not ok or not name then return end
+      local p = FDStatsAAR.players[name]
+      if not p then
+        p = { contacts = 0, refuels = 0, seconds = 0 }
+        FDStatsAAR.players[name] = p
+      end
+      local now = timer.getTime()
+      if started then
+        if p.connectedAt and now - p.connectedAt < 600 then return end
+        p.contacts = p.contacts + 1
+        if not p.lastStop or now - p.lastStop > %d then p.refuels = p.refuels + 1 end
+        p.connectedAt = now
+      else
+        if p.connectedAt then p.seconds = p.seconds + (now - p.connectedAt) end
+        p.connectedAt = nil
+        p.lastStop = now
+      end
+    end
+    world.addEventHandler(handler)
+  end
+  return "ok"
+]], FDStats.AAR_NEW_REFUEL_GAP)
+
+local AAR_READ = [[
+  if not FDStatsAAR then return "" end
+  local out = {}
+  local now = timer.getTime()
+  for name, p in pairs(FDStatsAAR.players) do
+    local seconds = p.seconds + (p.connectedAt and (now - p.connectedAt) or 0)
+    out[#out + 1] = name .. "\t" .. p.contacts .. "\t" .. p.refuels .. "\t" .. math.floor(seconds)
+  end
+  return table.concat(out, "\n")
+]]
+
+local function installAAR()
+  if aarInstalled or aarAttempts >= 10 then return end
+  aarAttempts = aarAttempts + 1
+
+  if serverEval(AAR_INSTALL) == 'ok' then
+    aarInstalled = true
+    logInfo('Conteggio rifornimenti in volo attivo')
+  elseif aarAttempts >= 10 then
+    logError('Impossibile attivare il conteggio dei rifornimenti in volo')
+  end
+end
+
+local function pollAAR()
+  if not session or not aarInstalled then return end
+
+  local text = serverEval(AAR_READ)
+  if not text or text == '' then return end
+
+  -- nomi dei giocatori collegati in questo momento -> UCID
+  local ok, ids = pcall(net.get_player_list)
+  if ok and ids then
+    for _, id in ipairs(ids) do
+      local name = playerInfo(id, 'name')
+      local ucid = playerInfo(id, 'ucid')
+      if name and ucid then session.nameToUcid[name] = ucid end
+    end
+  end
+
+  for line in string.gmatch(text, '[^\n]+') do
+    local name, contacts, refuels, seconds = string.match(line, '^(.-)\t(%d+)\t(%d+)\t(%d+)$')
+    local ucid = name and session.nameToUcid[name]
+    local rec = ucid and session.players[ucid]
+
+    if not rec and ucid and ok and ids then
+      for _, id in ipairs(ids) do
+        if playerInfo(id, 'ucid') == ucid then rec = getRecord(id) end
+      end
+    end
+
+    if rec then
+      local c, r, s = tonumber(contacts), tonumber(refuels), tonumber(seconds)
+      if c ~= rec.refuelContacts or r ~= rec.refuels then dirty = true end
+      rec.refuelContacts, rec.refuels, rec.refuelSeconds = c, r, s
+    end
+  end
+end
+
+
+--[[ ----------------------------------------------------------
   SALVATAGGIO JSON
   ---------------------------------------------------------- ]]
 
@@ -332,6 +450,7 @@ end
 local function hasActivity(rec)
   if rec.sorties > 0 or rec.takeoffs > 0 or rec.landings > 0 then return true end
   if rec.deaths > 0 or rec.ejections > 0 or rec.crashes > 0 then return true end
+  if rec.refuelContacts > 0 then return true end
   for _, n in pairs(rec.kills) do
     if n > 0 then return true end
   end
@@ -340,6 +459,8 @@ end
 
 local function saveSession(final)
   if not session then return end
+
+  pcall(pollAAR)
 
   local players = asArray({})
 
@@ -510,7 +631,17 @@ function callbacks.onGameEvent(eventName, ...)
 end
 
 function callbacks.onSimulationFrame()
-  if not session or not dirty then return end
+  if not session then return end
+
+  -- Rifornimenti: attivazione (ritentata se la missione non è pronta)
+  -- e lettura periodica dei contatori
+  if os.time() - aarLastPoll >= FDStats.AAR_POLL_INTERVAL then
+    aarLastPoll = os.time()
+    pcall(installAAR)
+    pcall(pollAAR)
+  end
+
+  if not dirty then return end
   if os.time() - lastSave < FDStats.SAVE_INTERVAL then return end
 
   local ok, err = pcall(saveSession, false)
