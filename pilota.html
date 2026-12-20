@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=113">
+  <link rel="stylesheet" href="style.css?v=115">
 	<link rel="icon"  type="image/png"  sizes="32x32"  href="/images/logos/favicon-32.png">
   <link rel="apple-touch-icon"    sizes="180x180"    href="/images/logos/apple-touch-icon.png">	
 </head>
@@ -180,12 +180,22 @@
     <hr class="section-divider">
 
     <section class="section container">
-      <h2 class="section-title">Statistiche Pilota</h2>
+      <h2 class="section-title">Logbook Pilota</h2>
       <p class="muted">Dati letti automaticamente dal foglio Google del roster.</p>
-      <div class="pilot-stats-grid" id="pilotStats">
+      <div class="logbook-grid" id="pilotStats">
         <p class="muted">Caricamento statistiche...</p>
       </div>
     </section>
+
+    <div id="flightStatsSection" hidden>
+      <hr class="section-divider">
+
+      <section class="section container">
+        <h2 class="section-title">Statistiche di Volo</h2>
+        <p class="muted" id="flightStatsNote">Registrate automaticamente dal server DCS della squadriglia.</p>
+        <div class="logbook-grid" id="pilotFlightLog"></div>
+      </section>
+    </div>
 
     <hr class="section-divider">
 
@@ -333,7 +343,7 @@
 </footer>
 
   <script src="mobile.js?v=2"></script>
-<script src="common.js?v=5"></script>
-<script src="pilota.js?v=2"></script>
+<script src="common.js?v=6"></script>
+<script src="pilota.js?v=5"></script>
 </body>
 </html>

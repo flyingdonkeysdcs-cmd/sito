@@ -69,7 +69,8 @@ const FD = (() => {
     stats:       sheetCsvUrl('1481970459'), // Statistiche (roster)
     medalRules:  sheetCsvUrl('2068617911'), // RegoleMedaglie
     pilotPhotos: sheetCsvUrl('1843730163'), // Foto profilo / header / posizione
-    aar:         `https://opensheet.elk.sh/${SHEET_ID}/AAR` // Mission Log (JSON)
+    aar:         `https://opensheet.elk.sh/${SHEET_ID}/AAR`, // Mission Log (JSON)
+    flights:     `https://opensheet.elk.sh/${SHEET_ID}/VoliDCS` // Statistiche di volo dal server DCS (JSON)
   };
 
 

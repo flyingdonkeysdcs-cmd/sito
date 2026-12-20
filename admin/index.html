@@ -144,6 +144,15 @@
     padding:14px;margin-bottom:18px;font-size:0.88rem;
   }
   .config-box input{width:100%;margin-top:6px;}
+
+  /* Statistiche volo */
+  .flight-card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:16px;}
+  .flight-card.done{border-color:rgba(74,222,128,0.4);}
+  .flight-card h4{margin:0 0 4px;font-size:1rem;}
+  .flight-card select{min-width:170px;padding:5px 8px;font-size:0.85rem;}
+  .flight-card td.num{text-align:right;white-space:nowrap;}
+  .flight-card tr.ignored td{opacity:0.45;}
+  code{background:var(--panel-2);padding:1px 5px;border-radius:4px;font-size:0.85em;}
 </style>
 </head>
 <body>
@@ -184,6 +193,7 @@
       <button class="tab-btn" data-tab="missions">Mission Log</button>
       <button class="tab-btn" data-tab="calendar">Calendario</button>
       <button class="tab-btn" data-tab="attendance">Presenze</button>
+      <button class="tab-btn" data-tab="flights">Statistiche volo</button>
       <button class="tab-btn" data-tab="gallery">Galleria</button>
       <button class="tab-btn" data-tab="raduni">Raduni</button>
       <button class="tab-btn" data-tab="social">Social</button>
@@ -255,6 +265,19 @@
       </div>
     </section>
 
+    <!-- STATISTICHE VOLO -->
+    <section class="panel" id="panel-flights">
+      <p class="muted">Carica i file <b>.json</b> creati dallo script FDStats sul server DCS (cartella <code>Saved Games\...\Logs\FD-Stats</code>) oppure, per le missioni su <b>altri server</b>, il file <b>Tacview</b> (<code>.zip.acmi</code> / <code>.txt.acmi</code>). Puoi selezionarne più di uno. Il Tacview viene letto qui nel browser, non viene caricato da nessuna parte. Ricaricare la stessa missione sostituisce i dati precedenti, non li conta due volte.</p>
+      <div class="toolbar">
+        <input type="file" id="flightFileInput" accept=".json,.acmi,application/json" multiple>
+        <span class="status" id="flightStatus"></span>
+      </div>
+      <div id="flightPreview"></div>
+
+      <h3 class="social-section-title">Missioni importate</h3>
+      <div class="table-wrap"><table id="flightMissionsTable"></table></div>
+    </section>
+
     <!-- GALLERIA -->
     <section class="panel" id="panel-gallery">
       <p class="muted">Carica uno o più screenshot: vengono convertiti in WebP e aggiunti alla galleria della home. Il sito si aggiorna in 1-2 minuti.</p>
@@ -320,6 +343,7 @@
   </div>
 </div>
 
+<script src="/admin/tacview.js?v=1"></script>
 <script>
 (() => {
 
@@ -442,6 +466,7 @@
     loadCalendar();
     loadRaduni();
     loadSocial();
+    loadFlights();
   }
 
 
@@ -1959,6 +1984,337 @@
   document.getElementById('socialReloadBtn').addEventListener('click', () => {
     if (socialDirty && !confirm('Ci sono modifiche alla coda non salvate: ricaricare e perderle?')) return;
     loadSocial();
+  });
+
+  /* ----------------------------------------------------------
+     STATISTICHE VOLO
+     Legge nel browser i file .json dello script FDStats.lua,
+     abbina ogni giocatore (per UCID) a un pilota del roster e
+     invia ad Apps Script solo i totali per pilota.
+     ---------------------------------------------------------- */
+
+  let flightLinks = {};          // UCID -> nome pilota del roster
+  let flightMissions = [];       // missioni già importate (per gli avvisi)
+  let flightFiles = [];          // file caricati in questa sessione
+
+  function rosterNames() {
+    const key = rosterHeaders[0];
+    return rosterRows
+      .map(row => String(row[key] ?? '').trim())
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b));
+  }
+
+  /* "[FD] PR86 | Viper" -> "pr86viper": senza tag tra parentesi,
+     spazi e simboli, per confrontare nome in gioco e nome roster */
+  function simplifyName(value) {
+    return String(value || '')
+      .toLowerCase()
+      .replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}/g, '')
+      .replace(/[^a-z0-9]/g, '');
+  }
+
+  /* Come simplifyName ma tiene anche il testo tra parentesi:
+     "SANDY 5[FD][Polonio]" -> "sandy5fdpolonio" */
+  function flattenName(value) {
+    return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  }
+
+  function guessPilot(player) {
+    if (flightLinks[player.ucid]) return flightLinks[player.ucid];
+
+    const names = rosterNames();
+    const target = simplifyName(player.name);
+
+    const exact = target && names.find(name => simplifyName(name) === target);
+    if (exact) return exact;
+
+    /* Nome del roster contenuto nel nome in gioco (callsign e tag
+       intorno, es. "SANDY 5-2 [FD] Bilico79"): vince il più lungo */
+    const flat = flattenName(player.name);
+    const contained = names
+      .filter(name => flattenName(name).length >= 4 && flat.includes(flattenName(name)))
+      .sort((a, b) => flattenName(b).length - flattenName(a).length);
+
+    return contained[0] || '';
+  }
+
+  const round2 = n => Math.round(n * 100) / 100;
+
+  function playerTotals(player) {
+    const kills = player.kills || {};
+    const aircraft = player.aircraft || {};
+    const seconds = Object.values(aircraft).reduce((sum, s) => sum + (Number(s) || 0), 0);
+
+    return {
+      ucid: player.ucid,
+      nome: player.name || '',
+      sortite: player.sorties || 0,
+      ore: round2(seconds / 3600),
+      decolli: player.takeoffs || 0,
+      atterraggi: player.landings || 0,
+      appontaggi: player.traps || 0,
+      killAerei: kills.air || 0,
+      killElicotteri: kills.heli || 0,
+      killTerra: kills.ground || 0,
+      killNavi: kills.ship || 0,
+      killStrutture: (kills.structure || 0) + (kills.other || 0),
+      killPvp: player.pvp || 0,
+      morti: player.deaths || 0,
+      eiezioni: player.ejections || 0,
+      schianti: player.crashes || 0,
+      fuocoAmico: (player.friendlyFire || 0) + (player.teamKills || 0),
+      velivoli: Object.entries(aircraft)
+        .filter(([, s]) => s > 0)
+        .map(([type, s]) => `${type}=${round2(s / 3600)}`)
+        .join('; ')
+    };
+  }
+
+  function formatHours(hours) {
+    const minutes = Math.round(hours * 60);
+    return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`;
+  }
+
+  async function loadFlights() {
+    try {
+      const data = await callApi('getFlightStats', {});
+
+      flightLinks = {};
+      data.links.forEach(link => { flightLinks[link.ucid] = link.pilota; });
+
+      flightMissions = data.missions;
+      renderFlightMissions(data.missions);
+    } catch (error) {
+      setStatus('flightStatus', 'Errore: ' + error.message, 'err');
+    }
+  }
+
+  function renderFlightMissions(missions) {
+    const table = document.getElementById('flightMissionsTable');
+
+    if (!missions.length) {
+      table.innerHTML = '<tr><td class="muted">Nessuna missione importata.</td></tr>';
+      return;
+    }
+
+    table.innerHTML = `
+      <tr><th>Data</th><th>Missione</th><th>Fonte</th><th>Piloti</th><th>Ore totali</th><th></th></tr>
+      ${missions.map(m => `
+        <tr>
+          <td>${escapeHtml(m.data)}</td>
+          <td>${escapeHtml(m.missione)}</td>
+          <td>${escapeHtml(m.fonte || 'Server FD')}</td>
+          <td>${m.piloti}</td>
+          <td>${formatHours(m.ore)}</td>
+          <td><button class="btn-danger" data-delete-flight="${escapeHtml(m.missionId)}">Elimina</button></td>
+        </tr>
+      `).join('')}
+    `;
+
+    table.querySelectorAll('[data-delete-flight]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.deleteFlight;
+        if (!confirm('Eliminare le statistiche di questa missione dal sito?')) return;
+
+        btn.disabled = true;
+        try {
+          await callApi('deleteFlightMission', { missionId: id });
+          setStatus('flightStatus', 'Missione eliminata.', 'ok');
+          await loadFlights();
+        } catch (error) {
+          btn.disabled = false;
+          setStatus('flightStatus', 'Errore: ' + error.message, 'err');
+        }
+      });
+    });
+  }
+
+  function renderFlightPreview() {
+    const container = document.getElementById('flightPreview');
+    const names = rosterNames();
+
+    container.innerHTML = flightFiles.map((file, fileIndex) => {
+      const d = file.data;
+      const date = String(d.start || '').slice(0, 10).split('-').reverse().join('/');
+
+      const rows = file.players.map((p, playerIndex) => {
+        const t = p.totals;
+        const options = ['<option value="">— non importare —</option>']
+          .concat(names.map(n =>
+            `<option value="${escapeHtml(n)}"${n === p.pilota ? ' selected' : ''}>${escapeHtml(n)}</option>`
+          )).join('');
+
+        return `
+          <tr class="${p.pilota ? '' : 'ignored'}">
+            <td>${escapeHtml(t.nome)}${t.ucid.startsWith('tacview:') ? '' : `<br><span class="muted small">${escapeHtml(t.ucid)}</span>`}</td>
+            <td><select data-file="${fileIndex}" data-player="${playerIndex}" ${file.done ? 'disabled' : ''}>${options}</select></td>
+            <td class="num">${formatHours(t.ore)}</td>
+            <td class="num">${t.sortite}</td>
+            <td class="num">${t.decolli} / ${t.atterraggi} / ${t.appontaggi}</td>
+            <td class="num">${t.killAerei} / ${t.killElicotteri} / ${t.killTerra} / ${t.killNavi}</td>
+            <td class="num">${t.morti} / ${t.eiezioni}</td>
+          </tr>
+        `;
+      }).join('');
+
+      return `
+        <div class="flight-card${file.done ? ' done' : ''}">
+          <h4>${escapeHtml(d.mission || d.missionId)} ${d.source === 'tacview' ? '<span class="badge">Tacview</span>' : '<span class="badge done">Server FD</span>'}</h4>
+          <p class="muted small">${escapeHtml(date)}${d.theatre ? ' · ' + escapeHtml(d.theatre) : ''}${d.durationSeconds ? ' · durata ' + formatHours(d.durationSeconds / 3600) : ''} · ${escapeHtml(file.fileName)}${d.complete ? '' : ' · <b>missione non chiusa regolarmente</b> (dati fino all\'ultimo salvataggio)'}</p>
+          ${d.source === 'tacview' ? '<p class="muted small">Dati ricavati dai movimenti registrati nel Tacview: ore, decolli e atterraggi sono affidabili, <b>kill e perdite sono stime</b>. Compaiono anche gli aerei AI: lasciali su "non importare".</p>' : ''}
+          <div class="table-wrap">
+            <table>
+              <tr>
+                <th>Nome in gioco</th><th>Pilota roster</th><th>Ore</th><th>Sortite</th>
+                <th>Dec / Att / App</th><th>Kill A / E / T / N</th><th>Morti / Eiez.</th>
+              </tr>
+              ${rows || '<tr><td colspan="7" class="muted">Nessun pilota ha volato in questa missione.</td></tr>'}
+            </table>
+          </div>
+          <div class="toolbar" style="margin:12px 0 0;">
+            <button class="btn-primary" data-import-flight="${fileIndex}" ${file.done || !rows ? 'disabled' : ''}>
+              ${file.done ? 'Importata' : 'Importa missione'}
+            </button>
+            <span class="status" id="flightFileStatus${fileIndex}"></span>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    container.querySelectorAll('select[data-file]').forEach(select => {
+      select.addEventListener('change', () => {
+        const player = flightFiles[select.dataset.file].players[select.dataset.player];
+        player.pilota = select.value;
+        select.closest('tr').classList.toggle('ignored', !select.value);
+      });
+    });
+
+    container.querySelectorAll('[data-import-flight]').forEach(btn => {
+      btn.addEventListener('click', () => importFlightFile(Number(btn.dataset.importFlight), btn));
+    });
+  }
+
+  async function importFlightFile(fileIndex, btn) {
+    const file = flightFiles[fileIndex];
+    const statusId = 'flightFileStatus' + fileIndex;
+
+    const selected = file.players.filter(p => p.pilota);
+    if (!selected.length) {
+      setStatus(statusId, 'Abbina almeno un pilota del roster.', 'err');
+      return;
+    }
+
+    /* Tacview di una missione forse già registrata dal nostro server */
+    const fileDate = String(file.data.start || '').slice(0, 10).split('-').reverse().join('/');
+    const sameDay = flightMissions.find(m =>
+      m.data === fileDate && m.missionId !== file.data.missionId &&
+      (m.fonte || 'Server FD') !== (file.data.source === 'tacview' ? 'Tacview' : 'Server FD')
+    );
+    if (sameDay && !confirm(
+      `Il ${fileDate} c'è già la missione "${sameDay.missione}" (${sameDay.fonte || 'Server FD'}). ` +
+      'Se è la stessa missione i dati verrebbero contati due volte. Importare comunque?'
+    )) {
+      return;
+    }
+
+    const used = selected.map(p => p.pilota);
+    const duplicate = used.find((name, i) => used.indexOf(name) !== i);
+    if (duplicate && !confirm(`${duplicate} è abbinato a più giocatori: i dati verranno salvati in righe separate. Continuare?`)) {
+      return;
+    }
+
+    btn.disabled = true;
+    setStatus(statusId, 'Importazione...', '');
+
+    try {
+      const d = file.data;
+      const result = await callApi('importFlightStats', {
+        missionId: d.missionId,
+        data: String(d.start || '').slice(0, 10).split('-').reverse().join('/'),
+        missione: d.mission || '',
+        teatro: d.theatre || '',
+        fonte: d.source === 'tacview' ? 'Tacview' : 'Server FD',
+        rows: selected.map(p => ({ ...p.totals, pilota: p.pilota }))
+      });
+
+      file.done = true;
+      selected.forEach(p => { flightLinks[p.totals.ucid] = p.pilota; });
+
+      renderFlightPreview();
+      setStatus(
+        'flightStatus',
+        `${d.mission}: ${result.imported} piloti importati` + (result.replaced ? ` (sostituite ${result.replaced} righe precedenti)` : ''),
+        'ok'
+      );
+      await loadFlights();
+    } catch (error) {
+      btn.disabled = false;
+      setStatus(statusId, 'Errore: ' + error.message, 'err');
+    }
+  }
+
+  document.getElementById('flightFileInput').addEventListener('change', async event => {
+    const files = Array.from(event.target.files || []);
+    if (!files.length) return;
+
+    if (!rosterRows.length) {
+      setStatus('flightStatus', 'Roster non ancora caricato: riprova tra qualche secondo.', 'err');
+      event.target.value = '';
+      return;
+    }
+
+    const errors = [];
+    flightFiles = [];
+
+    for (const file of files) {
+      try {
+        let data;
+
+        if (/\.acmi$/i.test(file.name)) {
+          setStatus('flightStatus', `Lettura Tacview ${file.name}...`, '');
+          data = await FDTacview.parseFile(file, fraction => {
+            setStatus('flightStatus', `Lettura Tacview ${file.name}: ${Math.round(fraction * 100)}%`, '');
+          });
+        } else {
+          data = JSON.parse(await file.text());
+        }
+
+        if (data.format !== 'fd-stats' || !data.missionId || !Array.isArray(data.players)) {
+          throw new Error('non è un file FDStats o Tacview');
+        }
+
+        /* Piloti riconosciuti in cima, poi gli altri in ordine di nome */
+        const players = data.players
+          .filter(p => p && p.ucid)
+          .map(p => ({ totals: playerTotals(p), pilota: guessPilot(p) }))
+          .sort((a, b) =>
+            (b.pilota ? 1 : 0) - (a.pilota ? 1 : 0) ||
+            a.totals.nome.localeCompare(b.totals.nome)
+          );
+
+        flightFiles.push({
+          fileName: file.name,
+          data,
+          done: false,
+          players
+        });
+      } catch (error) {
+        errors.push(`${file.name}: ${error.message}`);
+      }
+    }
+
+    flightFiles.sort((a, b) => String(a.data.missionId).localeCompare(String(b.data.missionId)));
+    renderFlightPreview();
+
+    setStatus(
+      'flightStatus',
+      `${flightFiles.length} file letti: controlla gli abbinamenti e importa.` +
+        (errors.length ? ' File ignorati — ' + errors.join('; ') : ''),
+      errors.length ? 'err' : 'ok'
+    );
+
+    event.target.value = '';
   });
 
 })();

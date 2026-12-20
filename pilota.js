@@ -239,44 +239,310 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
   /* ----------------------------------------------------------
-     4. STATISTICHE
-     Una card per ogni colonna del foglio, esclusi:
-     nome pilota, "Ultima attività", valori vuoti, 0 e FALSE.
-     I valori TRUE diventano card "abilitazione" senza valore.
+     4. LOGBOOK DEL PILOTA
+     Le colonne del foglio Statistiche vengono divise in sezioni
+     (Profilo, Attività, Campagne, Riconoscimenti, Altro) e
+     mostrate come le pagine di un libretto di volo: righe
+     "voce ........ valore". Le colonne nuove aggiunte al foglio
+     finiscono da sole nella sezione giusta in base al nome.
+     Esclusi: nome pilota, "Ultima attività", valori vuoti, 0 e
+     FALSE. I valori TRUE diventano voci di Riconoscimenti.
      ---------------------------------------------------------- */
+
+  const PROFILE_COLUMNS = [
+    'Modex', 'Livello Pilota', 'Aereo Principale', 'Aereo Secondario',
+    'Aereo WW2', 'Anno di Iscrizione', 'Anni di Attività'
+  ];
+
+  /* Riga "voce ..... valore" del logbook */
+  function logRow(label, value, extraClass = '') {
+    return `
+          <div class="logbook-row ${extraClass}">
+            <span class="logbook-label">${escapeHTML(label)}</span>
+            <span class="logbook-leader" aria-hidden="true"></span>
+            <strong class="logbook-value">${escapeHTML(value)}</strong>
+          </div>
+        `;
+  }
+
+  /* Pagina del logbook: titolo + righe (o contenuto già pronto) */
+  function logPanel(title, body, extraClass = '') {
+    if (!body) return '';
+
+    return `
+          <article class="logbook-panel ${extraClass}">
+            <header class="logbook-panel-head">
+              <h3>${escapeHTML(title)}</h3>
+            </header>
+            <div class="logbook-panel-body">${body}</div>
+          </article>
+        `;
+  }
+
+  /* Da "Missioni svolte campagna "Levantine"" a "Levantine" */
+  function campaignName(header) {
+    const quoted = header.match(/["“«](.+?)["”»]/);
+    if (quoted) return quoted[1];
+    return header.replace(/^(partecipazione alla |missioni svolte )?campagna\s*/i, '');
+  }
 
   function renderPilotStats(headers, pilotRow) {
 
-    const html = headers
-      .map((header, index) => {
+    const profile = [];
+    const activity = [];
+    const campaigns = {};
+    const honours = [];
+    const other = [];
 
-        if (!header || index === 0) return '';
-        if (header.trim().toLowerCase() === 'ultima attività') return '';
+    headers.forEach((rawHeader, index) => {
+      const header = String(rawHeader || '').trim();
 
-        const value = String(pilotRow[index] || '').trim();
+      if (!header || index === 0) return;
+      if (header.toLowerCase() === 'ultima attività') return;
 
-        if (value === '' || value === '0') return '';
-        if (value.toUpperCase() === 'FALSE') return '';
+      const value = String(pilotRow[index] || '').trim();
 
-        if (value.toUpperCase() === 'TRUE') {
-          return `
-                <div class="stat-card boolean-true">
-                  <strong>${escapeHTML(header)}</strong>
-                </div>
-              `;
-        }
+      if (value === '' || value === '0') return;
+      if (value.toUpperCase() === 'FALSE') return;
 
-        return `
-              <div class="stat-card">
-                <span>${escapeHTML(header)}</span>
-                <strong>${escapeHTML(value)}</strong>
-              </div>
-            `;
-      })
+      const isBool = value.toUpperCase() === 'TRUE';
+
+      if (/campagna/i.test(header)) {
+        const name = campaignName(header);
+        campaigns[name] = campaigns[name] || { partecipato: false, missioni: '' };
+        if (isBool) campaigns[name].partecipato = true;
+        else campaigns[name].missioni = value;
+        return;
+      }
+
+      if (isBool) {
+        honours.push(header);
+        return;
+      }
+
+      if (PROFILE_COLUMNS.some(col => normalize(col) === normalize(header))) {
+        profile.push([header, value]);
+        return;
+      }
+
+      if (/^(missioni|addestrament|raduni)/i.test(header)) {
+        activity.push([header, value]);
+        return;
+      }
+
+      other.push([header, value]);
+    });
+
+    /* Profilo nell'ordine di PROFILE_COLUMNS */
+    profile.sort((a, b) =>
+      PROFILE_COLUMNS.findIndex(c => normalize(c) === normalize(a[0])) -
+      PROFILE_COLUMNS.findIndex(c => normalize(c) === normalize(b[0]))
+    );
+
+    const campaignRows = Object.entries(campaigns)
+      .map(([name, c]) => logRow(
+        name,
+        c.missioni
+          ? `${c.missioni} ${c.missioni === '1' ? 'missione' : 'missioni'}`
+          : 'Partecipato'
+      ))
       .join('');
+
+    const honoursBody = honours.length
+      ? `<ul class="logbook-honours">${honours
+          .map(h => `<li>${escapeHTML(h)}</li>`)
+          .join('')}</ul>`
+      : '';
+
+    const html = [
+      logPanel('Profilo', profile.map(([h, v]) => logRow(h, v)).join('')),
+      logPanel('Attività di Squadriglia', activity.map(([h, v]) => logRow(h, v)).join('')),
+      logPanel('Campagne', campaignRows),
+      logPanel('Altre Statistiche', other.map(([h, v]) => logRow(h, v)).join('')),
+      logPanel('Riconoscimenti e Incarichi', honoursBody, 'logbook-panel-wide')
+    ].join('');
 
     pilotStats.innerHTML =
       html || '<p class="muted">Nessuna statistica disponibile.</p>';
+  }
+
+
+  /* ----------------------------------------------------------
+     4b. STATISTICHE DI VOLO (foglio VoliDCS)
+     Una riga per pilota e per missione, importata dal portale
+     admin dai file dello script FDStats.lua del server DCS.
+     Qui si sommano le righe del pilota.
+     ---------------------------------------------------------- */
+
+  /* Nomi leggibili dei velivoli DCS più comuni (il resto resta
+     com'è nel file, es. "Mirage-F1EE") */
+  const AIRCRAFT_NAMES = {
+    'F-16C_50': 'F-16C Viper',
+    'FA-18C_hornet': 'F/A-18C Hornet',
+    'F-14B': 'F-14B Tomcat',
+    'F-14A-135-GR': 'F-14A Tomcat',
+    'F-15ESE': 'F-15E Strike Eagle',
+    'F-15C': 'F-15C Eagle',
+    'A-10C_2': 'A-10C II Warthog',
+    'A-10C': 'A-10C Warthog',
+    'AV8BNA': 'AV-8B Harrier',
+    'AJS37': 'AJS-37 Viggen',
+    'M-2000C': 'Mirage 2000C',
+    'JF-17': 'JF-17 Thunder',
+    'F-5E-3': 'F-5E Tiger II',
+    'F-4E-45MC': 'F-4E Phantom II',
+    'MiG-29A': 'MiG-29A',
+    'Su-25T': 'Su-25T',
+    'AH-64D_BLK_II': 'AH-64D Apache',
+    'Ka-50_3': 'Ka-50 Black Shark',
+    'Mi-24P': 'Mi-24P Hind',
+    'Mi-8MT': 'Mi-8MTV2',
+    'UH-1H': 'UH-1H Huey',
+    'OH58D': 'OH-58D Kiowa',
+    'CH-47Fbl1': 'CH-47F Chinook',
+    'SA342M': 'SA342 Gazelle',
+    'P-51D': 'P-51D Mustang',
+    'P-51D-30-NA': 'P-51D Mustang',
+    'MosquitoFBMkVI': 'Mosquito FB VI',
+    'SpitfireLFMkIX': 'Spitfire LF Mk IX',
+    'FW-190D9': 'Fw 190 D-9',
+    'Bf-109K-4': 'Bf 109 K-4',
+    'TF-51D': 'TF-51D Mustang',
+    'L-39C': 'L-39C Albatros',
+    'C-101CC': 'C-101CC Aviojet'
+  };
+
+  /* Pagine del logbook di volo. "label" è anche il nome della
+     statistica usabile nel foglio RegoleMedaglie. */
+  const FLIGHT_GROUPS = [
+    {
+      title: 'Registro Voli',
+      items: [
+        { label: 'Ore di Volo',         key: 'Ore di volo', hours: true },
+        { label: 'Missioni Registrate', key: '_missioni' },
+        { label: 'Sortite',             key: 'Sortite' },
+        { label: 'Decolli',             key: 'Decolli' },
+        { label: 'Atterraggi',          key: 'Atterraggi' },
+        { label: 'Appontaggi',          key: 'Appontaggi' }
+      ]
+    },
+    {
+      title: 'Combattimento',
+      items: [
+        { label: 'Aerei Abbattuti',          key: 'Kill aerei' },
+        { label: 'Elicotteri Abbattuti',     key: 'Kill elicotteri' },
+        { label: 'Mezzi di Terra Distrutti', key: 'Kill terra' },
+        { label: 'Navi Affondate',           key: 'Kill navi' },
+        { label: 'Strutture Distrutte',      key: 'Kill strutture' },
+        { label: 'Vittorie PvP',             key: 'Kill PvP' }
+      ]
+    },
+    {
+      title: 'Perdite',
+      items: [
+        { label: 'Abbattimenti Subiti', key: 'Morti' },
+        { label: 'Eiezioni',            key: 'Eiezioni' },
+        { label: 'Schianti',            key: 'Schianti' }
+      ]
+    }
+  ];
+
+  const FLIGHT_ITEMS = FLIGHT_GROUPS.flatMap(group => group.items);
+
+  function formatFlightHours(hours) {
+    const minutes = Math.round(hours * 60);
+    const h = Math.floor(minutes / 60);
+    const m = minutes % 60;
+    if (!h) return `${m}m`;
+    return m ? `${h}h ${String(m).padStart(2, '0')}m` : `${h}h`;
+  }
+
+  /* Somma le righe VoliDCS del pilota: { totals, aircraft, latest } */
+  function sumFlightStats(flightRows) {
+    const rows = flightRows.filter(
+      row => normalize(row.Pilota) === normalize(selectedPilot)
+    );
+
+    if (!rows.length) return null;
+
+    const totals = { _missioni: new Set(rows.map(row => row.MissionID)).size };
+    const aircraft = {};
+
+    FLIGHT_ITEMS.forEach(item => {
+      if (item.key.startsWith('_')) return;
+      totals[item.key] = rows.reduce((sum, row) => sum + toNumber(row[item.key]), 0);
+    });
+
+    rows.forEach(row => {
+      String(row.Velivoli || '').split(';').forEach(entry => {
+        const [type, hours] = entry.split('=');
+        if (!type || !type.trim()) return;
+        const name = AIRCRAFT_NAMES[type.trim()] || type.trim();
+        aircraft[name] = (aircraft[name] || 0) + toNumber(hours);
+      });
+    });
+
+    const latest = rows
+      .slice()
+      .sort((a, b) => String(b.MissionID).localeCompare(String(a.MissionID)))[0];
+
+    const hasTacview = rows.some(row => normalize(row.Fonte) === 'tacview');
+
+    return { totals, aircraft, latest, hasTacview };
+  }
+
+  function renderFlightStats(summary) {
+    const section = document.getElementById('flightStatsSection');
+    const log = document.getElementById('pilotFlightLog');
+    const note = document.getElementById('flightStatsNote');
+
+    if (!section || !log || !summary) return;
+
+    const groupsHtml = FLIGHT_GROUPS.map(group => {
+      const rows = group.items.map(item => {
+        const value = summary.totals[item.key] || 0;
+        return logRow(
+          item.label,
+          item.hours ? formatFlightHours(value) : String(Math.round(value)),
+          value ? '' : 'is-zero'
+        );
+      }).join('');
+
+      return logPanel(group.title, rows);
+    }).join('');
+
+    const aircraftRows = Object.entries(summary.aircraft)
+      .filter(([, hours]) => hours > 0)
+      .sort((a, b) => b[1] - a[1])
+      .map(([name, hours]) => logRow(name, formatFlightHours(hours)))
+      .join('');
+
+    log.innerHTML = groupsHtml + logPanel('Velivoli Utilizzati', aircraftRows);
+
+    if (note && summary.latest) {
+      const missione = summary.latest.Missione ? ` — ${summary.latest.Missione}` : '';
+      const source = summary.hasTacview
+        ? 'Registrate dal server DCS della squadriglia e dai Tacview delle missioni su altri server (kill e perdite da Tacview sono stime). '
+        : 'Registrate automaticamente dal server DCS della squadriglia. ';
+      note.textContent = source + `Ultima missione: ${summary.latest.Data || ''}${missione}.`;
+    }
+
+    section.hidden = false;
+  }
+
+  /* Aggiunge i totali di volo come colonne "virtuali" della riga del
+     pilota, così il foglio RegoleMedaglie può usarli come statistiche
+     (es. regola NUM su "Ore di Volo" o "Appontaggi") */
+  function withFlightColumns(statsRows, pilotRow, summary) {
+    if (!summary) return { statsRows, pilotRow };
+
+    const items = FLIGHT_ITEMS.filter(item => !item.key.startsWith('_'));
+    const headers = (statsRows[0] || []).concat(items.map(item => item.label));
+    const row = pilotRow.concat(
+      items.map(item => String(Math.round(summary.totals[item.key] * 100) / 100))
+    );
+
+    return { statsRows: [headers].concat(statsRows.slice(1)), pilotRow: row };
   }
 
 
@@ -733,10 +999,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
   async function initPilotPage() {
     try {
-      /* Un'unica richiesta Statistiche, usata da stats e medaglie */
-      const [statsRows, rulesRows] = await Promise.all([
+      /* Un'unica richiesta Statistiche, usata da stats e medaglie.
+         Le statistiche di volo sono facoltative: se il foglio non
+         esiste ancora la pagina funziona come prima. */
+      const [statsRows, rulesRows, flightRows] = await Promise.all([
         loadSheet(SHEETS.stats),
-        loadSheet(SHEETS.medalRules)
+        loadSheet(SHEETS.medalRules),
+        fetch(SHEETS.flights)
+          .then(response => (response.ok ? response.json() : []))
+          .then(data => (Array.isArray(data) ? data : []))
+          .catch(() => [])
       ]);
 
       const headers = statsRows[0] || [];
@@ -753,7 +1025,12 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       renderPilotStats(headers, pilotRow);
-      renderMedals(statsRows, rulesRows, pilotRow);
+
+      const flightSummary = sumFlightStats(flightRows);
+      renderFlightStats(flightSummary);
+
+      const medalData = withFlightColumns(statsRows, pilotRow, flightSummary);
+      renderMedals(medalData.statsRows, rulesRows, medalData.pilotRow);
 
       /* Foto e sfondo si caricano a parte, senza bloccare le statistiche */
       loadPilotVisuals(pilotRow);

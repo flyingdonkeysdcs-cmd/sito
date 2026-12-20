@@ -1344,6 +1344,125 @@ textarea{
   margin-top:24px;
 }
 
+/* ---------- Logbook pilota (pilota.html) ----------
+   Pagine di un libretto di volo: titolo sezione e righe
+   "voce ....... valore" con numeri allineati a destra. */
+
+.logbook-grid{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:18px;
+  margin-top:24px;
+  align-items:start;
+}
+
+.logbook-panel{
+  background:rgba(12,14,16,0.94);
+  border:1px solid rgba(255,255,255,0.08);
+  border-radius:14px;
+  box-shadow:0 8px 22px rgba(0,0,0,0.45);
+  overflow:hidden;
+}
+
+.logbook-panel-wide{
+  grid-column:1/-1;
+}
+
+.logbook-panel-head{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  padding:12px 18px;
+  background:linear-gradient(90deg, rgba(0,217,255,0.12), rgba(0,217,255,0) 70%);
+  border-bottom:1px solid rgba(0,217,255,0.25);
+}
+
+.logbook-panel-head h3{
+  margin:0;
+  font-size:0.82rem;
+  font-weight:700;
+  letter-spacing:1.6px;
+  text-transform:uppercase;
+  color:var(--accent-1);
+}
+
+.logbook-panel-body{
+  padding:6px 18px 10px;
+}
+
+.logbook-row{
+  display:flex;
+  align-items:baseline;
+  gap:10px;
+  padding:9px 0;
+  border-bottom:1px solid rgba(255,255,255,0.06);
+}
+
+.logbook-row:last-child{
+  border-bottom:none;
+}
+
+.logbook-label{
+  color:#d3d8dc;
+  font-size:0.95rem;
+  line-height:1.35;
+}
+
+.logbook-leader{
+  flex:1;
+  min-width:16px;
+  border-bottom:1px dotted rgba(255,255,255,0.18);
+  transform:translateY(-4px);
+}
+
+.logbook-value{
+  color:#fff;
+  font-size:1rem;
+  font-weight:700;
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+  text-align:right;
+}
+
+.logbook-row.is-zero .logbook-label,
+.logbook-row.is-zero .logbook-value{
+  color:rgba(255,255,255,0.35);
+  font-weight:500;
+}
+
+.logbook-honours{
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px;
+  list-style:none;
+  margin:0;
+  padding:10px 0 6px;
+}
+
+.logbook-honours li{
+  padding:6px 12px;
+  border-radius:999px;
+  border:1px solid rgba(0,217,255,0.35);
+  background:rgba(0,217,255,0.08);
+  color:#e9fbff;
+  font-size:0.85rem;
+  font-weight:600;
+}
+
+@media(max-width:760px){
+  .logbook-grid{
+    grid-template-columns:1fr;
+  }
+
+  .logbook-panel-body{
+    padding:4px 14px 8px;
+  }
+
+  .logbook-label{
+    font-size:0.9rem;
+  }
+}
+
 .stat-card{
   background:rgba(22,24,26,0.9);
   padding:20px;

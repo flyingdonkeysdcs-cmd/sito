@@ -24,7 +24,9 @@ const SHEET_NAMES = {
   roster: 'Statistiche',
   pilotPhotos: 'FotoPiloti',
   medalRules: 'RegoleMedaglie',
-  missions: 'AAR'
+  missions: 'AAR',
+  flights: 'VoliDCS',
+  pilotUcids: 'PilotiUCID'
 };
 
 /* Stessi calendari letti da api/calendar-events.js sul sito */
@@ -89,6 +91,10 @@ function routeAction(action, payload) {
     case 'uploadImage':          return uploadImageToGithub(payload);
 
     case 'recordAttendance':     return recordAttendance(payload);
+
+    case 'getFlightStats':       return getFlightStats();
+    case 'importFlightStats':    return importFlightStats(payload);
+    case 'deleteFlightMission':  return deleteFlightMission(payload);
 
     case 'getSocial':                return getSocialOverview();
     case 'saveSocialCaption':        return saveSocialCaption(payload);
@@ -588,6 +594,226 @@ function recordAttendance(payload) {
   });
 
   return { updated, notFound };
+}
+
+
+/* ----------------------------------------------------------
+   STATISTICHE DI VOLO (file .json dello script FDStats.lua)
+
+   Foglio "VoliDCS": una riga per pilota e per missione. Il sito
+   (pilota.js) somma le righe del pilota. Reimportare la stessa
+   missione sostituisce le sue righe, senza contarla due volte.
+
+   Foglio "PilotiUCID": abbina l'UCID dell'account DCS al nome
+   del roster, cosi' il portale riconosce il pilota anche se in
+   gioco cambia nome. Entrambi i fogli vengono creati da soli
+   al primo utilizzo.
+   ---------------------------------------------------------- */
+
+const FLIGHT_HEADERS = [
+  'MissionID', 'Data', 'Missione', 'Teatro', 'Pilota', 'Nome in gioco',
+  'Sortite', 'Ore di volo', 'Decolli', 'Atterraggi', 'Appontaggi',
+  'Kill aerei', 'Kill elicotteri', 'Kill terra', 'Kill navi',
+  'Kill strutture', 'Kill PvP', 'Morti', 'Eiezioni', 'Schianti',
+  'Fuoco amico', 'Velivoli', 'Fonte'
+];
+
+const UCID_HEADERS = ['UCID', 'Pilota', 'Ultimo nome in gioco', 'Aggiornato'];
+
+/* Colonne salvate come testo (niente conversione automatica in data/numero) */
+const FLIGHT_TEXT_COLUMNS = ['MissionID', 'Data', 'Velivoli', 'Fonte'];
+
+
+function ensureSheetWithHeaders(name, headers) {
+  const spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = spreadsheet.getSheetByName(name);
+
+  if (!sheet) {
+    sheet = spreadsheet.insertSheet(name);
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+    return sheet;
+  }
+
+  /* Colonne aggiunte in versioni successive (es. "Fonte"): in fondo */
+  const lastColumn = Math.max(sheet.getLastColumn(), 1);
+  const existing = sheet.getRange(1, 1, 1, lastColumn).getValues()[0]
+    .map(h => String(h || '').trim());
+  const missing = headers.filter(h => !existing.includes(h));
+
+  if (missing.length) {
+    const used = existing.filter(Boolean).length;
+    sheet.getRange(1, used + 1, 1, missing.length).setValues([missing]).setFontWeight('bold');
+  }
+
+  return sheet;
+}
+
+
+function getFlightStats() {
+  ensureSheetWithHeaders(SHEET_NAMES.flights, FLIGHT_HEADERS);
+  ensureSheetWithHeaders(SHEET_NAMES.pilotUcids, UCID_HEADERS);
+
+  const flights = getSheetAsObjects(SHEET_NAMES.flights).rows;
+  const links = getSheetAsObjects(SHEET_NAMES.pilotUcids).rows;
+
+  const byMission = {};
+
+  flights.forEach(row => {
+    const id = String(row.MissionID || '').trim();
+    if (!id) return;
+
+    if (!byMission[id]) {
+      byMission[id] = {
+        missionId: id,
+        data: row.Data,
+        missione: row.Missione,
+        teatro: row.Teatro,
+        fonte: row.Fonte || 'Server FD',
+        piloti: 0,
+        ore: 0
+      };
+    }
+
+    byMission[id].piloti++;
+    byMission[id].ore += Number(String(row['Ore di volo'] || '0').replace(',', '.')) || 0;
+  });
+
+  const missions = Object.values(byMission)
+    .sort((a, b) => String(b.missionId).localeCompare(String(a.missionId)));
+
+  return {
+    missions,
+    links: links.map(row => ({
+      ucid: String(row.UCID || '').trim(),
+      pilota: String(row.Pilota || '').trim(),
+      nome: String(row['Ultimo nome in gioco'] || '').trim()
+    })).filter(link => link.ucid && link.pilota)
+  };
+}
+
+
+/* Riscrive il foglio VoliDCS tenendo solo le righe per cui keep() e' vero */
+function rewriteFlightRows(sheet, keep, extraRows) {
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0].map(h => String(h || '').trim());
+  const idIndex = headers.indexOf('MissionID');
+
+  if (idIndex === -1) throw new Error('Colonna MissionID mancante nel foglio ' + SHEET_NAMES.flights);
+
+  const oldRows = values.slice(1);
+  const kept = oldRows.filter(row => keep(String(row[idIndex] || '').trim()));
+  const removed = oldRows.length - kept.length;
+
+  const newRows = (extraRows || []).map(obj => headers.map(header => obj[header] ?? ''));
+  const allRows = kept.concat(newRows);
+
+  if (oldRows.length) {
+    sheet.getRange(2, 1, oldRows.length, headers.length).clearContent();
+  }
+
+  if (allRows.length) {
+    FLIGHT_TEXT_COLUMNS.forEach(name => {
+      const col = headers.indexOf(name);
+      if (col !== -1) sheet.getRange(2, col + 1, allRows.length, 1).setNumberFormat('@');
+    });
+
+    sheet.getRange(2, 1, allRows.length, headers.length).setValues(allRows);
+  }
+
+  return removed;
+}
+
+
+function importFlightStats(payload) {
+  const missionId = String(payload.missionId || '').trim();
+  const rows = payload.rows || [];
+
+  if (!missionId) throw new Error('Missione senza ID.');
+  if (!rows.length) throw new Error('Nessun pilota da importare.');
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+
+  try {
+    const sheet = ensureSheetWithHeaders(SHEET_NAMES.flights, FLIGHT_HEADERS);
+
+    const newRows = rows.map(row => ({
+      'MissionID': missionId,
+      'Data': String(payload.data || ''),
+      'Missione': String(payload.missione || ''),
+      'Teatro': String(payload.teatro || ''),
+      'Pilota': String(row.pilota || ''),
+      'Nome in gioco': String(row.nome || ''),
+      'Sortite': Number(row.sortite) || 0,
+      'Ore di volo': Number(row.ore) || 0,
+      'Decolli': Number(row.decolli) || 0,
+      'Atterraggi': Number(row.atterraggi) || 0,
+      'Appontaggi': Number(row.appontaggi) || 0,
+      'Kill aerei': Number(row.killAerei) || 0,
+      'Kill elicotteri': Number(row.killElicotteri) || 0,
+      'Kill terra': Number(row.killTerra) || 0,
+      'Kill navi': Number(row.killNavi) || 0,
+      'Kill strutture': Number(row.killStrutture) || 0,
+      'Kill PvP': Number(row.killPvp) || 0,
+      'Morti': Number(row.morti) || 0,
+      'Eiezioni': Number(row.eiezioni) || 0,
+      'Schianti': Number(row.schianti) || 0,
+      'Fuoco amico': Number(row.fuocoAmico) || 0,
+      'Velivoli': String(row.velivoli || ''),
+      'Fonte': String(payload.fonte || 'Server FD')
+    }));
+
+    const replaced = rewriteFlightRows(sheet, id => id !== missionId, newRows);
+
+    saveUcidLinks(rows);
+
+    return { imported: newRows.length, replaced };
+
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+function saveUcidLinks(rows) {
+  const sheet = ensureSheetWithHeaders(SHEET_NAMES.pilotUcids, UCID_HEADERS);
+  const values = sheet.getDataRange().getValues();
+  const today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd/MM/yyyy');
+
+  rows.forEach(row => {
+    const ucid = String(row.ucid || '').trim();
+    const pilota = String(row.pilota || '').trim();
+    if (!ucid || !pilota) return;
+
+    const record = [ucid, pilota, String(row.nome || ''), today];
+    const index = values.findIndex((v, i) => i > 0 && String(v[0] || '').trim() === ucid);
+
+    if (index === -1) {
+      sheet.appendRow(record);
+      values.push(record);
+    } else {
+      sheet.getRange(index + 1, 1, 1, record.length).setValues([record]);
+      values[index] = record;
+    }
+  });
+}
+
+
+function deleteFlightMission(payload) {
+  const missionId = String(payload.missionId || '').trim();
+  if (!missionId) throw new Error('Nessuna missione specificata.');
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+
+  try {
+    const sheet = ensureSheetWithHeaders(SHEET_NAMES.flights, FLIGHT_HEADERS);
+    const removed = rewriteFlightRows(sheet, id => id !== missionId, []);
+    return { removed };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 
