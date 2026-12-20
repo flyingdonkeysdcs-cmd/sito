@@ -36,6 +36,49 @@ Ricaricare lo stesso file non conta due volte i dati: li sostituisce. Una missio
 
 Lo script salva il file ogni 5 minuti e alla chiusura della missione. Se il server si spegne all'improvviso, il portale segnala "missione non chiusa regolarmente": i dati arrivano all'ultimo salvataggio e il volo che era in corso in quel momento non viene contato.
 
+## 2a. Invio automatico dal server (consigliato)
+
+Con lo script `FDStats-Upload.ps1` i file vengono inviati al sito da soli, ogni 15 minuti, senza passare dal portale.
+
+**Come funziona**
+- Ogni 15 minuti lo script controlla la cartella `FD-Stats` e invia solo i file **nuovi o cambiati**. Se non c'è niente di nuovo non usa la rete.
+- I piloti già abbinati (riconosciuti dall'UCID) vengono importati subito: il sito si aggiorna durante la serata, al massimo con 15-20 minuti di ritardo.
+- I giocatori mai visti finiscono nel portale, scheda **Statistiche volo**, sotto **"Dal server: piloti da abbinare"**:
+  - **Abbina** apre la missione con l'anteprima di sempre: scegli il pilota del roster e premi Importa missione. Dalla volta dopo verrà riconosciuto da solo;
+  - **Ignora (ospiti)** se sono ospiti: non verranno più segnalati.
+- Gli annunci delle medaglie su Discord partono anche dopo ogni invio automatico.
+
+**Consumo di rete.** Un file è di circa 1 KB per giocatore. Ogni invio, compresa la connessione HTTPS, pesa circa 15-20 KB. Una serata di 3 ore con una missione fa circa 12 invii: **meno di 0,5 MB**. Con il server spento o senza voli: zero. Non ci sono porte aperte né programmi in esecuzione continua: Windows avvia lo script, che in un paio di secondi controlla la cartella e si chiude.
+
+**Installazione (una volta sola, con il permesso del proprietario del PC)**
+
+1. **Codice di invio.** Nell'editor Apps Script, **Impostazioni progetto → Proprietà dello script**, aggiungi:
+   - Proprietà: `STATS_UPLOAD_TOKEN`
+   - Valore: un codice lungo e casuale, almeno 20 caratteri (per esempio generato da un gestore di password).
+
+   È diverso dalla password del portale: chi lo trova sul PC del server può solo inviare statistiche, non modificare roster, medaglie o altro. Non mandarlo in chat e non metterlo su GitHub.
+2. Aggiorna Apps Script come al punto 6, ricopiando `AppsScript.gs` e creando una nuova versione.
+3. Copia `dcs-server/FDStats-Upload.ps1` **e** `dcs-server/Avvia-FDStats-Upload.cmd` sul PC del server, nella stessa cartella, per esempio in `C:\Users\User\Saved Games\DCS.dcs_serverrelease\Scripts\FDStats-Upload\`.
+4. Fai **doppio clic su `Avvia-FDStats-Upload.cmd`**. Non usare "Esegui con PowerShell": Windows può bloccare lo script e chiudere subito la finestra. Il file `.cmd` lo avvia comunque e lascia la finestra aperta finché non premi un tasto. Al primo avvio lo script crea `FDStats-Upload.config.json` e si ferma.
+5. Apri `FDStats-Upload.config.json` con il Blocco note e compila:
+   - `url`: l'URL della web app Apps Script, lo stesso che usi nel portale admin (inizia con `https://script.google.com/`);
+   - `token`: il codice di invio del passo 1;
+   - `statsDir`: la cartella `FD-Stats`. È già compilata con il percorso standard, controlla che sia giusta.
+6. Fai di nuovo doppio clic su `Avvia-FDStats-Upload.cmd`: deve scrivere `INVIATO ...` per ogni missione presente nella cartella. Le missioni già importate a mano vengono sostituite, non sommate.
+7. Attiva l'invio automatico. Nella cartella dello script, clic nella barra dell'indirizzo di Esplora file, scrivi `cmd` e premi Invio. Nella finestra che si apre esegui:
+   ```
+   Avvia-FDStats-Upload.cmd -Install
+   ```
+   Crea l'attività **"FD Stats Upload"** in Utilità di pianificazione: gira ogni 15 minuti finché l'utente è connesso, senza aprire finestre.
+
+**Controlli e manutenzione**
+- Cosa è stato inviato: `FD-Stats\upload.log`. Contiene anche gli errori e i giocatori da abbinare.
+- Per reinviare tutto: cancella `FD-Stats\.uploaded.txt`.
+- Per disattivare: `Avvia-FDStats-Upload.cmd -Uninstall`, sempre dalla finestra `cmd` aperta nella cartella dello script.
+- Se il codice di invio finisce in mani sbagliate, cambia il valore di `STATS_UPLOAD_TOKEN` in Apps Script e nel file di configurazione.
+
+Il caricamento manuale del passo 2 continua a funzionare, per esempio se l'invio automatico non è attivo.
+
 ## 2b. Missioni su altri server (Tacview)
 
 Per le missioni giocate su server dove FDStats non c'è (JATF, eventi esterni…) si usa il **Tacview** registrato da uno dei piloti.

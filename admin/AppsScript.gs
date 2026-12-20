@@ -27,6 +27,7 @@ const SHEET_NAMES = {
   missions: 'AAR',
   flights: 'VoliDCS',
   pilotUcids: 'PilotiUCID',
+  serverUploads: 'VoliServer',
   medalAnnouncements: 'MedaglieAnnunciate'
 };
 
@@ -54,6 +55,20 @@ function doPost(e) {
   const action = body.action;
   const password = body.password;
   const payload = body.payload || {};
+
+  /* Invio automatico dal server DCS: usa un suo codice (non la password
+     del portale) e può solo caricare statistiche di volo */
+  if (action === 'uploadServerStats') {
+    if (!checkUploadToken(body.token)) return jsonResponse({ error: 'Codice di invio errato.' });
+
+    try {
+      const result = uploadServerStats(payload);
+      try { announceNewMedals(); } catch (error) { console.error('Annunci medaglie: ' + error); }
+      return jsonResponse({ ok: true, data: result });
+    } catch (error) {
+      return jsonResponse({ error: String(error.message || error) });
+    }
+  }
 
   if (!checkPassword(password)) {
     return jsonResponse({ error: 'Password errata.' });
@@ -107,6 +122,8 @@ function routeAction(action, payload) {
     case 'getFlightStats':       return getFlightStats();
     case 'importFlightStats':    return importFlightStats(payload);
     case 'deleteFlightMission':  return deleteFlightMission(payload);
+    case 'getServerUpload':      return getServerUpload(payload);
+    case 'ignoreServerPlayers':  return ignoreServerPlayers(payload);
 
     case 'getSocial':                return getSocialOverview();
     case 'saveSocialCaption':        return saveSocialCaption(payload);
@@ -118,6 +135,12 @@ function routeAction(action, payload) {
     default:
       throw new Error('Azione sconosciuta: ' + action);
   }
+}
+
+
+function checkUploadToken(token) {
+  const expected = PropertiesService.getScriptProperties().getProperty('STATS_UPLOAD_TOKEN');
+  return !!expected && expected.length >= 20 && token === expected;
 }
 
 
@@ -697,6 +720,7 @@ function getFlightStats() {
 
   return {
     missions,
+    pending: getPendingServerUploads(links),
     links: links.map(row => ({
       ucid: String(row.UCID || '').trim(),
       pilota: String(row.Pilota || '').trim(),
@@ -783,6 +807,10 @@ function importFlightStats(payload) {
     const replaced = rewriteFlightRows(sheet, id => id !== missionId, newRows);
 
     saveUcidLinks(rows);
+
+    /* Missione arrivata dal server: chi è rimasto senza abbinamento
+       viene considerato un ospite e non viene più segnalato */
+    if (payload.fromServerUpload) markServerUploadHandled(missionId);
 
     return { imported: newRows.length, replaced };
 
@@ -1427,7 +1455,7 @@ function publishToInstagram(config, imageUrl, caption) {
 
 const MEDAL_CHECK_ACTIONS = [
   'saveRosterPilot', 'recordAttendance', 'saveMedalRule', 'importFlightStats'
-];
+];  // più 'uploadServerStats', gestita a parte in doPost
 
 const MEDAL_SITE_URL = 'https://www.flyingdonkeysvirtualsquadron.it';
 const MEDAL_MAX_PER_RUN = 15;          // il resto al giro successivo
@@ -1776,4 +1804,210 @@ function previewMedalAnnouncements() {
   console.log(sheet ? fresh.join('\n') || 'Nessuna medaglia nuova.' :
     'Primo avvio: ' + fresh.length + ' medaglie verrebbero registrate senza annunci.');
   return fresh;
+}
+
+
+/* ----------------------------------------------------------
+   INVIO AUTOMATICO DAL SERVER DCS
+
+   Lo script PowerShell sul PC del server (dcs-server/
+   FDStats-Upload.ps1) manda ogni file .json nuovo o cambiato.
+   Qui:
+     - il file viene salvato nel foglio VoliServer (così il
+       portale può completare gli abbinamenti in seguito);
+     - i piloti con UCID già abbinato (foglio PilotiUCID) vengono
+       importati subito in VoliDCS;
+     - gli altri compaiono nel portale, scheda Statistiche volo,
+       sotto "Dal server: piloti da abbinare".
+
+   Codice di invio: proprietà dello script STATS_UPLOAD_TOKEN.
+   ---------------------------------------------------------- */
+
+const SERVER_UPLOAD_HEADERS = ['MissionID', 'Data', 'Missione', 'Ricevuto', 'UCID ignorati', 'JSON'];
+const SERVER_UPLOAD_MAX_CHARS = 48000; // limite di una cella di Google Sheets: 50.000
+
+
+/* Stessa conversione di playerTotals nel portale admin */
+function serverPlayerTotals(player) {
+  const kills = player.kills || {};
+  const aircraft = player.aircraft || {};
+  const round2 = n => Math.round(n * 100) / 100;
+  const seconds = Object.keys(aircraft).reduce((sum, k) => sum + (Number(aircraft[k]) || 0), 0);
+
+  return {
+    ucid: String(player.ucid || ''),
+    nome: String(player.name || ''),
+    sortite: player.sorties || 0,
+    ore: round2(seconds / 3600),
+    decolli: player.takeoffs || 0,
+    atterraggi: player.landings || 0,
+    appontaggi: player.traps || 0,
+    killAerei: kills.air || 0,
+    killElicotteri: kills.heli || 0,
+    killTerra: kills.ground || 0,
+    killNavi: kills.ship || 0,
+    killStrutture: (kills.structure || 0) + (kills.other || 0),
+    killPvp: player.pvp || 0,
+    morti: player.deaths || 0,
+    eiezioni: player.ejections || 0,
+    schianti: player.crashes || 0,
+    fuocoAmico: (player.friendlyFire || 0) + (player.teamKills || 0),
+    rifornimenti: player.refuels || 0,
+    contattiTanker: player.refuelContacts || 0,
+    minutiTanker: Math.round((player.refuelSeconds || 0) / 60),
+    velivoli: Object.keys(aircraft)
+      .filter(type => aircraft[type] > 0)
+      .map(type => type + '=' + round2(aircraft[type] / 3600))
+      .join('; ')
+  };
+}
+
+
+function serverMissionDate(data) {
+  return String(data.start || '').slice(0, 10).split('-').reverse().join('/');
+}
+
+
+function readUcidLinks() {
+  ensureSheetWithHeaders(SHEET_NAMES.pilotUcids, UCID_HEADERS);
+  const links = {};
+  getSheetAsObjects(SHEET_NAMES.pilotUcids).rows.forEach(row => {
+    const ucid = String(row.UCID || '').trim();
+    const pilota = String(row.Pilota || '').trim();
+    if (ucid && pilota) links[ucid] = pilota;
+  });
+  return links;
+}
+
+
+function uploadServerStats(payload) {
+  const text = String(payload.fileText || '');
+  if (!text) throw new Error('File vuoto.');
+  if (text.length > SERVER_UPLOAD_MAX_CHARS) throw new Error('File troppo grande (' + text.length + ' caratteri).');
+
+  let data;
+  try { data = JSON.parse(text); } catch (error) { throw new Error('Il file non è un JSON valido.'); }
+
+  if (data.format !== 'fd-stats' || !data.missionId || !Array.isArray(data.players)) {
+    throw new Error('Il file non è un file FDStats.');
+  }
+
+  const missionId = String(data.missionId).trim().slice(0, 120);
+  const links = readUcidLinks();
+
+  /* 1. Salva (o aggiorna) il file grezzo */
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sheet = ensureSheetWithHeaders(SHEET_NAMES.serverUploads, SERVER_UPLOAD_HEADERS);
+    sheet.getRange('A:A').setNumberFormat('@');
+    const values = sheet.getDataRange().getValues();
+    const index = values.findIndex((row, i) => i > 0 && String(row[0]).trim() === missionId);
+    const now = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd/MM/yyyy HH:mm');
+    const ignored = index > 0 ? String(values[index][4] || '') : '';
+    const record = [missionId, serverMissionDate(data), String(data.mission || ''), now, ignored, text];
+
+    if (index > 0) sheet.getRange(index + 1, 1, 1, record.length).setValues([record]);
+    else sheet.appendRow(record);
+  } finally {
+    lock.releaseLock();
+  }
+
+  /* 2. Importa subito i piloti già conosciuti */
+  const players = data.players.filter(p => p && p.ucid);
+  const known = players.filter(p => links[p.ucid]);
+  const unknown = players.filter(p => !links[p.ucid]).map(p => String(p.name || p.ucid));
+
+  let imported = 0;
+  if (known.length) {
+    imported = importFlightStats({
+      missionId,
+      data: serverMissionDate(data),
+      missione: String(data.mission || ''),
+      teatro: String(data.theatre || ''),
+      fonte: 'Server FD',
+      rows: known.map(p => Object.assign(serverPlayerTotals(p), { pilota: links[p.ucid] }))
+    }).imported;
+  }
+
+  return { missionId, imported, unknown };
+}
+
+
+/* Missioni arrivate dal server con giocatori non ancora abbinati */
+function getPendingServerUploads(linkRows) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.serverUploads);
+  if (!sheet) return [];
+
+  const links = {};
+  (linkRows || []).forEach(row => {
+    const ucid = String(row.UCID || '').trim();
+    if (ucid && String(row.Pilota || '').trim()) links[ucid] = true;
+  });
+
+  const pending = [];
+
+  sheet.getDataRange().getValues().slice(1).forEach(row => {
+    let data;
+    try { data = JSON.parse(String(row[5] || '')); } catch (error) { return; }
+
+    const ignored = String(row[4] || '').split(/[\s,;]+/).filter(Boolean);
+    const unknown = (data.players || []).filter(p =>
+      p && p.ucid && !links[p.ucid] && !ignored.includes(p.ucid)
+    );
+
+    if (unknown.length) {
+      pending.push({
+        missionId: String(row[0]).trim(),
+        data: String(row[1] || ''),
+        missione: String(row[2] || ''),
+        ricevuto: String(row[3] || ''),
+        nomi: unknown.map(p => String(p.name || p.ucid))
+      });
+    }
+  });
+
+  return pending.sort((a, b) => b.missionId.localeCompare(a.missionId));
+}
+
+
+/* Il file completo, per aprirlo nell'anteprima del portale */
+function getServerUpload(payload) {
+  const missionId = String(payload.missionId || '').trim();
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.serverUploads);
+  if (!sheet || !missionId) throw new Error('Missione non trovata.');
+
+  const row = sheet.getDataRange().getValues().find((r, i) => i > 0 && String(r[0]).trim() === missionId);
+  if (!row) throw new Error('Missione non trovata.');
+
+  return { fileText: String(row[5] || '') };
+}
+
+
+/* Segna come "ospiti" tutti i giocatori ancora non abbinati */
+function markServerUploadHandled(missionId) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.serverUploads);
+  if (!sheet) return;
+
+  const links = readUcidLinks();
+  const values = sheet.getDataRange().getValues();
+  const index = values.findIndex((r, i) => i > 0 && String(r[0]).trim() === missionId);
+  if (index < 1) return;
+
+  let data;
+  try { data = JSON.parse(String(values[index][5] || '')); } catch (error) { return; }
+
+  const ignored = (data.players || [])
+    .filter(p => p && p.ucid && !links[p.ucid])
+    .map(p => p.ucid);
+
+  sheet.getRange(index + 1, 5).setValue(ignored.join(', '));
+}
+
+
+function ignoreServerPlayers(payload) {
+  const missionId = String(payload.missionId || '').trim();
+  if (!missionId) throw new Error('Nessuna missione specificata.');
+  markServerUploadHandled(missionId);
+  return { ok: true };
 }

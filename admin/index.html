@@ -274,6 +274,12 @@
       </div>
       <div id="flightPreview"></div>
 
+      <div id="flightPendingWrap" hidden>
+        <h3 class="social-section-title">Dal server: piloti da abbinare</h3>
+        <p class="muted">Missioni inviate in automatico dal server DCS in cui ci sono giocatori non ancora abbinati a un pilota del roster. I piloti già abbinati sono stati importati. Apri la missione per abbinare gli altri, oppure ignorali se sono ospiti.</p>
+        <div class="table-wrap"><table id="flightPendingTable"></table></div>
+      </div>
+
       <h3 class="social-section-title">Missioni importate</h3>
       <div class="table-wrap"><table id="flightMissionsTable"></table></div>
     </section>
@@ -2088,9 +2094,76 @@
 
       flightMissions = data.missions;
       renderFlightMissions(data.missions);
+      renderFlightPending(data.pending || []);
     } catch (error) {
       setStatus('flightStatus', 'Errore: ' + error.message, 'err');
     }
+  }
+
+  function renderFlightPending(pending) {
+    const wrap = document.getElementById('flightPendingWrap');
+    const table = document.getElementById('flightPendingTable');
+    wrap.hidden = !pending.length;
+    if (!pending.length) return;
+
+    table.innerHTML = `
+      <tr><th>Data</th><th>Missione</th><th>Da abbinare</th><th></th></tr>
+      ${pending.map(m => `
+        <tr>
+          <td>${escapeHtml(m.data)}</td>
+          <td>${escapeHtml(m.missione)}</td>
+          <td>${m.nomi.map(escapeHtml).join(', ')}</td>
+          <td>
+            <button class="btn-primary" data-open-server="${escapeHtml(m.missionId)}">Abbina</button>
+            <button class="btn-ghost" data-ignore-server="${escapeHtml(m.missionId)}">Ignora (ospiti)</button>
+          </td>
+        </tr>
+      `).join('')}
+    `;
+
+    table.querySelectorAll('[data-open-server]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          const { fileText } = await callApi('getServerUpload', { missionId: btn.dataset.openServer });
+          const data = JSON.parse(fileText);
+          flightFiles = [makeFlightFile('Dal server: ' + (data.mission || data.missionId), data, true)];
+          renderFlightPreview();
+          document.getElementById('flightPreview').scrollIntoView({ behavior: 'smooth' });
+          setStatus('flightStatus', 'Abbina i giocatori mancanti e importa.', 'ok');
+        } catch (error) {
+          setStatus('flightStatus', 'Errore: ' + error.message, 'err');
+        }
+        btn.disabled = false;
+      });
+    });
+
+    table.querySelectorAll('[data-ignore-server]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        if (!confirm('Ignorare i giocatori non abbinati di questa missione? Non verranno più segnalati.')) return;
+        btn.disabled = true;
+        try {
+          await callApi('ignoreServerPlayers', { missionId: btn.dataset.ignoreServer });
+          await loadFlights();
+        } catch (error) {
+          btn.disabled = false;
+          setStatus('flightStatus', 'Errore: ' + error.message, 'err');
+        }
+      });
+    });
+  }
+
+  /* Piloti riconosciuti in cima, poi gli altri in ordine di nome */
+  function makeFlightFile(fileName, data, fromServer) {
+    const players = data.players
+      .filter(p => p && p.ucid)
+      .map(p => ({ totals: playerTotals(p), pilota: guessPilot(p) }))
+      .sort((a, b) =>
+        (b.pilota ? 1 : 0) - (a.pilota ? 1 : 0) ||
+        a.totals.nome.localeCompare(b.totals.nome)
+      );
+
+    return { fileName, data, done: false, players, fromServer: !!fromServer };
   }
 
   function renderFlightMissions(missions) {
@@ -2239,7 +2312,8 @@
         missione: d.mission || '',
         teatro: d.theatre || '',
         fonte: d.source === 'tacview' ? 'Tacview' : 'Server FD',
-        rows: selected.map(p => ({ ...p.totals, pilota: p.pilota }))
+        rows: selected.map(p => ({ ...p.totals, pilota: p.pilota })),
+        fromServerUpload: !!file.fromServer
       });
 
       file.done = true;
@@ -2288,21 +2362,7 @@
           throw new Error('non è un file FDStats o Tacview');
         }
 
-        /* Piloti riconosciuti in cima, poi gli altri in ordine di nome */
-        const players = data.players
-          .filter(p => p && p.ucid)
-          .map(p => ({ totals: playerTotals(p), pilota: guessPilot(p) }))
-          .sort((a, b) =>
-            (b.pilota ? 1 : 0) - (a.pilota ? 1 : 0) ||
-            a.totals.nome.localeCompare(b.totals.nome)
-          );
-
-        flightFiles.push({
-          fileName: file.name,
-          data,
-          done: false,
-          players
-        });
+        flightFiles.push(makeFlightFile(file.name, data, false));
       } catch (error) {
         errors.push(`${file.name}: ${error.message}`);
       }
