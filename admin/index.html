@@ -7,6 +7,7 @@
 <title>Portale Admin — Flying Donkeys</title>
 <style>
   :root{
+    color-scheme:dark;
     --bg:#0a0c0e;
     --panel:#16181a;
     --panel-2:#1c1f22;
@@ -145,6 +146,39 @@
   }
   .config-box input{width:100%;margin-top:6px;}
 
+  /* Medaglie */
+  .modal.wide{width:min(940px,100%);}
+  .medal-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin-bottom:22px;}
+  .medal-card{display:flex;gap:12px;align-items:flex-start;text-align:left;background:var(--panel);border:1px solid var(--border);color:var(--text);padding:12px;font-weight:400;border-radius:10px;}
+  .medal-card:hover,.medal-card:focus-visible{border-color:rgba(0,217,255,0.5);}
+  .medal-card-medal{width:58px;height:84px;object-fit:contain;flex:none;}
+  .medal-card-body{display:flex;flex-direction:column;gap:4px;min-width:0;}
+  .medal-card-ribbons{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0;}
+  .medal-card-ribbons img,.medal-card-ribbons i{height:18px;width:55px;object-fit:contain;border-radius:2px;}
+  .medal-card-ribbons i{border:1px dashed rgba(255,255,255,0.3);}
+  .medal-warning{color:#facc15;}
+  .medal-common{display:grid;grid-template-columns:170px 1fr;gap:18px;margin-top:6px;}
+  .medal-drop{display:flex;align-items:center;justify-content:center;position:relative;margin:0;cursor:pointer;background:var(--panel-2);border:1px dashed rgba(255,255,255,0.25);border-radius:8px;overflow:hidden;width:175px;height:57px;text-align:center;}
+  .medal-drop:hover,.medal-drop:focus-within{border-color:var(--accent);}
+  .medal-drop img{width:100%;height:100%;object-fit:contain;}
+  .medal-drop input,.medal-multi input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;padding:0;}
+  .medal-drop-big{width:170px;height:230px;}
+  .medal-multi{position:relative;display:inline-block;margin:0;padding:8px 14px;border-radius:8px;font-weight:600;font-size:0.88rem;overflow:hidden;}
+  .medal-multi:hover,.medal-multi:focus-within{border-color:var(--accent);}
+  .medal-levels-title{font-size:1rem;margin:22px 0 10px;}
+  .medal-level{display:grid;grid-template-columns:175px 120px 1fr auto;gap:14px;align-items:start;padding:12px 0;border-top:1px solid var(--border);}
+  .medal-level-ribbon{padding-top:24px;display:flex;flex-direction:column;gap:4px;}
+  .medal-level label:not(.medal-drop){margin-top:0;}
+  .medal-level input + label{margin-top:8px !important;}
+  .medal-level textarea{min-height:57px;}
+  .medal-remove{margin-top:22px;padding:7px 11px;}
+  .medal-small-btn{padding:3px 8px;font-size:0.78rem;}
+  @media (max-width:720px){
+    .medal-common,.medal-level{grid-template-columns:1fr;}
+    .medal-level-ribbon{padding-top:0;}
+    .medal-remove{margin-top:0;justify-self:start;}
+  }
+
   /* Statistiche volo */
   .flight-card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:16px;}
   .flight-card.done{border-color:rgba(74,222,128,0.4);}
@@ -197,7 +231,7 @@
       <button class="tab-btn" data-tab="gallery">Galleria</button>
       <button class="tab-btn" data-tab="raduni">Raduni</button>
       <button class="tab-btn" data-tab="social">Social</button>
-      <button class="tab-btn" data-tab="medals" style="margin-left:auto;">Regole Medaglie</button>
+      <button class="tab-btn" data-tab="medals">Medaglie</button>
     </nav>
 
     <!-- ROSTER -->
@@ -220,14 +254,19 @@
       <div class="table-wrap"><table id="photosTable"></table></div>
     </section>
 
-    <!-- REGOLE MEDAGLIE -->
+    <!-- MEDAGLIE -->
     <section class="panel" id="panel-medals">
       <div class="toolbar">
         <button class="btn-primary" id="medalsAddBtn">+ Nuova medaglia</button>
         <button class="btn-ghost" id="medalsReloadBtn">Ricarica</button>
+        <input type="search" id="medalsSearch" placeholder="Cerca medaglia" aria-label="Cerca medaglia">
         <span class="status" id="medalsStatus"></span>
       </div>
-      <div class="table-wrap"><table id="medalsTable"></table></div>
+      <div class="config-box" id="medalsScriptWarning" hidden>
+        <strong>Script Google da aggiornare</strong>
+        <p class="muted" style="margin:4px 0 0;">Le medaglie si possono guardare ma non salvare: ricopia <code>admin/AppsScript.gs</code> nell'editor Apps Script e crea una nuova versione della distribuzione.</p>
+      </div>
+      <div id="medalsList"></div>
     </section>
 
     <!-- MISSION LOG -->
@@ -339,7 +378,7 @@
 </div>
 
 <div class="modal-backdrop" id="modalBackdrop" hidden>
-  <div class="modal">
+  <div class="modal" id="modalBox">
     <h2 id="modalTitle">Modifica</h2>
     <div id="modalBody"></div>
     <div class="modal-actions">
@@ -486,8 +525,15 @@
   let modalOnSave = null;
 
   /* La finestra si chiude solo con "Annulla" o "Salva": mai cliccando
-     fuori, per evitare chiusure accidentali durante la compilazione. */
-  function openModal(title, bodyHtml, onSave) {
+     fuori, per evitare chiusure accidentali durante la compilazione.
+     Se onSave restituisce false la finestra resta aperta.
+     options: wide (finestra larga), isDirty (chiede conferma prima di
+     annullare se ci sono modifiche) */
+  let modalIsDirty = null;
+
+  function openModal(title, bodyHtml, onSave, options) {
+    document.getElementById('modalBox').classList.toggle('wide', !!(options && options.wide));
+    modalIsDirty = (options && options.isDirty) || null;
     modalTitle.textContent = title;
     modalBody.innerHTML = bodyHtml;
     modalOnSave = onSave;
@@ -497,9 +543,13 @@
   function closeModal() {
     modalBackdrop.hidden = true;
     modalOnSave = null;
+    modalIsDirty = null;
   }
 
-  document.getElementById('modalCancelBtn').addEventListener('click', closeModal);
+  document.getElementById('modalCancelBtn').addEventListener('click', () => {
+    if (modalIsDirty && modalIsDirty() && !confirm('Chiudere senza salvare le modifiche?')) return;
+    closeModal();
+  });
 
   document.getElementById('modalSaveBtn').addEventListener('click', async () => {
     if (!modalOnSave) return;
@@ -507,8 +557,7 @@
     btn.disabled = true;
 
     try {
-      await modalOnSave();
-      closeModal();
+      if (await modalOnSave() !== false) closeModal();
     } catch (error) {
       alert('Errore: ' + error.message);
     } finally {
@@ -736,6 +785,7 @@
 
       renderRosterTable();
       renderAttendanceForm();
+      if (medalRows.length) renderMedals(); // avvisi sulle colonne mancanti
       setStatus('rosterStatus', `${rosterRows.length} piloti`, 'ok');
     } catch (error) {
       setStatus('rosterStatus', 'Errore: ' + error.message, 'err');
@@ -951,94 +1001,721 @@
 
 
   /* ============================================================
-     REGOLE MEDAGLIERE
+     MEDAGLIE
+     Il foglio RegoleMedaglie ha una riga per ogni livello. Qui le
+     righe con la stessa statistica e lo stesso tipo diventano una
+     scheda sola: medaglia, titolo e regolamento in comune, più
+     l'elenco dei livelli (nastrino + soglia + testo).
+     Le immagini scelte si caricano solo quando si preme Salva.
      ============================================================ */
 
+  /* Codici con una logica propria in pilota.js e AppsScript.gs */
+  const MEDAL_FIXED_CONDITIONS = {
+    FCR_VET: 'FCR con almeno 4 anni di attività (automatico)',
+    ASTRA: 'Almeno 65.000 piedi (automatico)',
+    ASTRA_MAJ: 'Detentore del record, oltre 65.000 piedi (automatico)'
+  };
+
+  /* Totali di volo usabili come contatori (FLIGHT_GROUPS in pilota.js) */
+  const MEDAL_FLIGHT_STATS = [
+    'Ore di Volo', 'Sortite', 'Rifornimenti in Volo', 'Contatti Tanker', 'Tempo al Tanker',
+    'Decolli', 'Atterraggi', 'Appontaggi', 'Aerei Abbattuti', 'Elicotteri Abbattuti',
+    'Mezzi di Terra Distrutti', 'Navi Affondate', 'Strutture Distrutte', 'Vittorie PvP',
+    'Abbattimenti Subiti', 'Eiezioni', 'Schianti'
+  ];
+
+  const MEDAL_MODELS = {
+    campagna: {
+      label: 'Campagna: un nastrino per ogni missione',
+      tipo: 'NUM', soglie: [1, 2, 3, 4, 5],
+      colonna: titolo => `Missioni svolte campagna "${titolo}"`,
+      testo: 'Per servizio reso in {missioni} della campagna {titolo}'
+    },
+    soglie: {
+      label: 'Contatore a soglie (5, 10, 20, 35, 50...)',
+      tipo: 'NUM', soglie: [5, 10, 20, 35, 50],
+      colonna: titolo => titolo,
+      testo: 'Per il superamento della soglia di {n} presenze: {titolo}'
+    },
+    singolo: { label: 'Riconoscimento singolo (sì / no)', tipo: 'BOOL', colonna: titolo => titolo },
+    testo:   { label: 'Valore di una colonna (es. Livello Pilota)', tipo: 'TESTO' },
+    badge:   { label: 'Abilitazione velivolo (badge)', tipo: 'TESTO_BADGE' },
+    brevetto:{ label: 'Brevetto (ali sulla divisa)', tipo: 'TESTO_WINGS' }
+  };
+
+  const MEDAL_SECTIONS = [
+    { title: 'Campagne e contatori', match: tipo => tipo.includes('NUM') },
+    { title: 'Riconoscimenti', match: tipo => tipo === 'BOOL' },
+    { title: 'Livelli e brevetti', match: tipo => !tipo.includes('BADGE') },
+    { title: 'Abilitazioni velivolo', match: () => true }
+  ];
+
+  const MEDAL_NUMBERS = ['zero', 'una', 'due', 'tre', 'quattro', 'cinque', 'sei', 'sette', 'otto',
+    'nove', 'dieci', 'undici', 'dodici', 'tredici', 'quattordici', 'quindici', 'sedici',
+    'diciassette', 'diciotto', 'diciannove', 'venti'];
+
   let medalRows = [];
+  let medalScriptReady = true;
+  let medalDraft = null;
+  const medalLocalPreviews = {}; // immagini appena caricate, non ancora online
+
+  const medalText = value => String(value ?? '').trim();
+  const medalKey = value => medalText(value).toLowerCase();
+
+  function medalImageSrc(value) {
+    /* Le immagini del sito si leggono dallo stesso indirizzo del portale */
+    const url = medalText(value).replace(/^https:\/\/www\.flyingdonkeysvirtualsquadron\.it\//i, '');
+    if (!url || ['-', 'n/a', 'na', 'null', 'undefined'].includes(url.toLowerCase())) return '';
+    if (medalLocalPreviews[url]) return medalLocalPreviews[url];
+    if (/^https?:\/\//i.test(url)) return url;
+    return '/' + url.replace(/^\.?\//, '');
+  }
+
+  /* Valore più frequente fra i livelli; '' se sono tutti diversi */
+  function medalCommonValue(values) {
+    const counts = new Map();
+    values.forEach(v => counts.set(v, (counts.get(v) || 0) + 1));
+    const [value, count] = [...counts].sort((a, b) => b[1] - a[1])[0] || ['', 0];
+    return values.length > 1 && count === 1 ? '' : value;
+  }
+
+  function buildMedalGroups() {
+    const groups = new Map();
+    const seenCodes = new Set();
+
+    medalRows.forEach(row => {
+      const tipo = medalText(row.tipo).toUpperCase();
+      const key = medalKey(row.statistica) + '|' + tipo;
+      if (!groups.has(key)) {
+        groups.set(key, { key, statistica: medalText(row.statistica), tipo, levels: [], duplicates: [] });
+      }
+      const group = groups.get(key);
+      const code = medalText(row.medaglia);
+      const duplicate = seenCodes.has(medalKey(code));
+      seenCodes.add(medalKey(code));
+      if (duplicate) group.duplicates.push(code);
+
+      group.levels.push({
+        _row: row._row,
+        codiceOriginale: code,
+        codice: duplicate ? '' : code, // vuoto = da rigenerare al salvataggio
+        valore: medalText(row.valore),
+        immagineNastrino: medalText(row.immagineNastrino),
+        descrizione: medalText(row.descrizione),
+        titolo: medalText(row.titolo),
+        immagineDettaglio: medalText(row.immagineDettaglio),
+        regolamento: medalText(row.regolamento)
+      });
+    });
+
+    return [...groups.values()].map(group => {
+      group.titolo = medalCommonValue(group.levels.map(l => l.titolo));
+      group.immagineDettaglio = medalCommonValue(group.levels.map(l => l.immagineDettaglio));
+      group.regolamento = (group.levels.find(l => l.regolamento) || {}).regolamento || '';
+
+      /* Nei livelli resta solo ciò che è diverso dal valore in comune */
+      group.levels.forEach(level => {
+        if (level.titolo === group.titolo) level.titolo = '';
+        if (level.immagineDettaglio === group.immagineDettaglio) level.immagineDettaglio = '';
+      });
+      if (group.tipo.includes('NUM')) {
+        group.levels.sort((a, b) => medalNumber(a.valore) - medalNumber(b.valore));
+      }
+      return group;
+    });
+  }
+
+  function medalNumber(value) {
+    const number = Number(medalText(value).replace(',', '.'));
+    return isNaN(number) ? 0 : number;
+  }
+
+  function medalColumnExists(name) {
+    return rosterHeaders.concat(MEDAL_FLIGHT_STATS).some(h => medalKey(h) === medalKey(name));
+  }
+
+  function medalGroupWarnings(group) {
+    const warnings = [];
+    if (group.duplicates.length) {
+      warnings.push(`Codice ripetuto (${group.duplicates.join(', ')}): apri e salva per correggerlo.`);
+    }
+    if (rosterHeaders.length && !group.tipo.includes('BADGE') && !medalColumnExists(group.statistica)) {
+      warnings.push('La colonna collegata non esiste nel Roster.');
+    }
+    const missing = group.levels.filter(l => !medalImageSrc(l.immagineNastrino)).length;
+    if (missing) warnings.push(`${missing} ${missing === 1 ? 'livello' : 'livelli'} senza nastrino.`);
+    if (group.tipo.includes('NUM')) {
+      const values = group.levels.map(l => medalNumber(l.valore));
+      if (new Set(values).size !== values.length) warnings.push('Due livelli hanno la stessa soglia.');
+    }
+    return warnings;
+  }
 
   async function loadMedalRules() {
     setStatus('medalsStatus', 'Caricamento...', '');
     try {
       const data = await callApi('getMedalRules', {});
       medalRows = data.rows;
-      renderMedalsTable();
-      setStatus('medalsStatus', `${medalRows.length} regole`, 'ok');
+      medalScriptReady = !!data.raggruppata;
+      document.getElementById('medalsScriptWarning').hidden = medalScriptReady;
+      renderMedals();
+      renderAttendanceActivities();
+      const groups = buildMedalGroups();
+      setStatus('medalsStatus', `${groups.length} medaglie, regolamento scritto per ${groups.filter(g => g.regolamento).length}`, 'ok');
     } catch (error) {
       setStatus('medalsStatus', 'Errore: ' + error.message, 'err');
     }
   }
 
-  function renderMedalsTable() {
-    const table = document.getElementById('medalsTable');
-    table.innerHTML = `
-      <tr><th>Codice</th><th>Statistica</th><th>Tipo</th><th>Valore/Soglia</th><th>Titolo</th><th></th></tr>
-      ${medalRows.map(row => `
-        <tr>
-          <td>${escapeHtml(row.medaglia)}</td>
-          <td>${escapeHtml(row.statistica)}</td>
-          <td>${escapeHtml(row.tipo)}</td>
-          <td>${escapeHtml(row.valore)}</td>
-          <td>${escapeHtml(row.titolo)}</td>
-          <td><button class="btn-ghost" data-edit-medal="${escapeHtml(row.medaglia)}">Modifica</button></td>
-        </tr>
-      `).join('')}
-    `;
+  function renderMedals() {
+    const container = document.getElementById('medalsList');
+    const search = medalKey(document.getElementById('medalsSearch').value);
 
-    table.querySelectorAll('[data-edit-medal]').forEach(btn => {
-      btn.addEventListener('click', () => openMedalEditor(btn.dataset.editMedal));
-    });
+    const groups = buildMedalGroups().filter(group =>
+      !search || [group.titolo, group.statistica, ...group.levels.flatMap(l => [l.titolo, l.codiceOriginale])]
+        .some(value => medalKey(value).includes(search))
+    );
+
+    const used = new Set();
+    container.innerHTML = MEDAL_SECTIONS.map(section => {
+      const items = groups.filter(g => !used.has(g.key) && section.match(g.tipo));
+      items.forEach(g => used.add(g.key));
+      if (!items.length) return '';
+      return `
+        <h3 class="social-section-title">${section.title} <span class="muted small">${items.length}</span></h3>
+        <div class="medal-cards">${items.map(medalCardHtml).join('')}</div>`;
+    }).join('') || '<p class="muted">Nessuna medaglia trovata.</p>';
   }
+
+  function medalCardHtml(group) {
+    const medalSrc = medalImageSrc(group.immagineDettaglio || (group.levels.find(l => l.immagineDettaglio) || {}).immagineDettaglio);
+    const warnings = medalGroupWarnings(group);
+
+    return `
+      <button type="button" class="medal-card" data-medal="${escapeHtml(group.key)}">
+        ${medalSrc ? `<img class="medal-card-medal" src="${escapeHtml(medalSrc)}" alt="" loading="lazy">` : ''}
+        <span class="medal-card-body">
+          <strong>${escapeHtml(group.titolo || group.statistica)}</strong>
+          <span class="muted small">${escapeHtml(group.statistica)}</span>
+          <span class="medal-card-ribbons">
+            ${group.levels.map(level => {
+              const src = medalImageSrc(level.immagineNastrino);
+              return src
+                ? `<img src="${escapeHtml(src)}" alt="${escapeHtml(level.valore)}" title="${escapeHtml(level.valore)}" loading="lazy">`
+                : '<i title="Nastrino mancante"></i>';
+            }).join('')}
+          </span>
+          ${warnings.map(w => `<span class="medal-warning small">⚠ ${escapeHtml(w)}</span>`).join('')}
+        </span>
+      </button>`;
+  }
+
+
+  /* ---------- Editor ---------- */
 
   function openMedalEditor(key) {
-    const existing = key ? medalRows.find(r => r.medaglia === key) : null;
+    const group = key ? buildMedalGroups().find(g => g.key === key) : null;
 
-    const html = `
-      <label>Codice medaglia (univoco, es. ZATARRA)</label>
-      <input type="text" id="mf_code" value="${escapeHtml(existing ? existing.medaglia : '')}" style="width:100%;" ${existing ? 'disabled' : ''}>
-      <label>Nome statistica collegata (deve combaciare con una colonna del Roster)</label>
-      <input type="text" id="mf_stat" value="${escapeHtml(existing ? existing.statistica : '')}" style="width:100%;">
-      <label>Tipo</label>
-      <select id="mf_tipo" style="width:100%;">
-        ${['BOOL','TESTO','NUM','TESTO_BADGE','BOOL_WINGS'].map(t =>
-          `<option value="${t}" ${existing && String(existing.tipo).toUpperCase() === t ? 'selected' : ''}>${t}</option>`
-        ).join('')}
-      </select>
-      <label>Valore / Soglia (es. TRUE, oppure un numero, oppure un testo da confrontare)</label>
-      <input type="text" id="mf_valore" value="${escapeHtml(existing ? existing.valore : '')}" style="width:100%;">
-      ${imageUploadFieldHtml('mf_img', 'Immagine nastrino (percorso o carica un file)', existing ? existing.immagineNastrino : '')}
-      <label>Titolo (mostrato nel popup)</label>
-      <input type="text" id="mf_titolo" value="${escapeHtml(existing ? existing.titolo : '')}" style="width:100%;">
-      <label>Descrizione (mostrata nel popup)</label>
-      <textarea id="mf_desc">${escapeHtml(existing ? existing.descrizione : '')}</textarea>
-      ${imageUploadFieldHtml('mf_imgdett', 'Immagine di dettaglio, opzionale (percorso o carica un file)', existing ? existing.immagineDettaglio : '')}
-    `;
+    medalDraft = group
+      ? { ...group, removed: [], isNew: false, newColumn: false }
+      : { key: '', statistica: '', tipo: 'NUM', titolo: '', immagineDettaglio: '', regolamento: '',
+          levels: [], removed: [], isNew: true, model: 'campagna', newColumn: true, newColumnTouched: false };
 
-    openModal(existing ? `Modifica ${key}` : 'Nuova medaglia', html, async () => {
-      const code = existing ? existing.medaglia : document.getElementById('mf_code').value;
+    if (!group) MEDAL_MODELS.campagna.soglie.forEach(n => medalDraft.levels.push(newMedalLevel(n)));
 
-      await callApi('saveMedalRule', {
-        key: code,
-        values: {
-          statistica: document.getElementById('mf_stat').value,
-          tipo: document.getElementById('mf_tipo').value,
-          valore: document.getElementById('mf_valore').value,
-          immagineNastrino: document.getElementById('mf_img').value,
-          titolo: document.getElementById('mf_titolo').value,
-          descrizione: document.getElementById('mf_desc').value,
-          immagineDettaglio: document.getElementById('mf_imgdett').value
-        }
-      });
-
-      await loadMedalRules();
-    });
-
-    const medalSlug = () => slugify(existing ? existing.medaglia : document.getElementById('mf_code').value);
-    wireImageUpload('mf_img', () => medalSlug() ? `images/ribbons/${medalSlug()}.webp` : '', 400, 0.82);
-    wireImageUpload('mf_imgdett', () => medalSlug() ? `images/medals/${medalSlug()}.webp` : '', 1100, 0.8);
+    openModal(
+      group ? (group.titolo || group.statistica) : 'Nuova medaglia',
+      '<div id="medalEditor"></div>',
+      saveMedalDraft,
+      { wide: true, isDirty: () => medalDraft && medalDraft.dirty }
+    );
+    renderMedalEditor();
   }
 
+  function newMedalLevel(valore) {
+    return { codiceOriginale: '', codice: '', valore: String(valore ?? ''), immagineNastrino: '',
+      descrizione: '', titolo: '', immagineDettaglio: '' };
+  }
+
+  const isMedalCounter = () => medalDraft.tipo.includes('NUM');
+  const isMedalBadge = () => medalDraft.tipo.includes('BADGE');
+  const isMedalSingle = () => medalDraft.tipo.includes('BOOL') || isMedalBadge();
+
+  function currentMedalModel() {
+    if (medalDraft.model) return MEDAL_MODELS[medalDraft.model];
+    if (!isMedalCounter()) return Object.values(MEDAL_MODELS).find(m => m.tipo === medalDraft.tipo) || {};
+    const consecutive = medalDraft.levels.every((l, i) => medalNumber(l.valore) === i + 1);
+    return consecutive ? MEDAL_MODELS.campagna : MEDAL_MODELS.soglie;
+  }
+
+  function renderMedalEditor() {
+    const d = medalDraft;
+    const model = currentMedalModel();
+
+    document.getElementById('medalEditor').innerHTML = `
+      ${d.isNew ? `
+        <label for="md_model">Che medaglia è</label>
+        <select id="md_model" style="width:100%;">
+          ${Object.entries(MEDAL_MODELS).map(([id, m]) =>
+            `<option value="${id}" ${id === d.model ? 'selected' : ''}>${escapeHtml(m.label)}</option>`).join('')}
+        </select>` : ''}
+
+      <div class="medal-common">
+        <div class="medal-common-image">
+          <label>Medaglia in comune</label>
+          <label class="medal-drop medal-drop-big" title="Scegli l'immagine della medaglia">
+            ${medalThumbHtml(d.file ? d.preview : medalImageSrc(d.immagineDettaglio), 'Scegli immagine')}
+            <input type="file" accept="image/*" data-medal-file="common">
+          </label>
+        </div>
+        <div>
+          <label for="md_titolo">Titolo${d.isNew || d.titolo ? '' : ' in comune (vuoto: ogni livello usa il suo)'}</label>
+          <input type="text" id="md_titolo" data-field="titolo" value="${escapeHtml(d.titolo)}" placeholder="${d.model === 'campagna' ? 'es. Levantine 2027' : ''}" style="width:100%;">
+          <div id="medalColumnBox">${medalColumnHtml()}</div>
+          <label for="md_regolamento">Regolamento (come si ottiene, mostrato nella pagina pilota)</label>
+          <textarea id="md_regolamento" data-field="regolamento" placeholder="Es. Una presenza vale se il pilota partecipa alla missione dal briefing al debriefing...">${escapeHtml(d.regolamento)}</textarea>
+        </div>
+      </div>
+
+      <h3 class="medal-levels-title">${isMedalSingle() ? 'Nastrino e testo' : 'Livelli: un nastrino e un testo ciascuno'}</h3>
+
+      ${isMedalSingle() ? '' : `
+        <div class="toolbar">
+          ${isMedalCounter() ? `
+            <span class="small muted">Quanti livelli</span>
+            <input type="number" id="md_count" min="1" max="50" value="${d.levels.length}" style="width:76px;" aria-label="Quanti livelli">` : `
+            <button type="button" class="btn-ghost" id="md_addLevel">+ Aggiungi livello</button>`}
+          <label class="btn-ghost medal-multi">Carica più nastrini insieme
+            <input type="file" accept="image/*" multiple id="md_multi">
+          </label>
+        </div>
+        <p class="small muted" style="margin:-6px 0 10px;">I file vanno, in ordine di nome, ai livelli ancora senza nastrino; se avanzano si aggiungono livelli.</p>
+        ${isMedalCounter() ? `
+          <div class="medal-template">
+            <label for="md_template">Testo modello: {n} = numero, {missioni} = "una missione", "due missioni"..., {titolo} = titolo</label>
+            <div class="toolbar">
+              <input type="text" id="md_template" value="${escapeHtml(d.template ?? medalTemplateFromTexts() ?? model.testo ?? '')}" style="flex:1; min-width:240px;">
+              <button type="button" class="btn-ghost" data-generate="empty">Compila i vuoti</button>
+              <button type="button" class="btn-ghost" data-generate="all">Riscrivi tutti</button>
+            </div>
+          </div>` : ''}`}
+
+      <div id="medalLevels">${d.levels.map(medalLevelHtml).join('')}</div>
+      <p class="status" id="medalSaveStatus" style="margin:10px 0 0;"></p>
+      ${d.isNew ? '' : '<button type="button" class="btn-danger" id="md_delete" style="margin-top:14px;">Elimina medaglia</button>'}
+    `;
+  }
+
+  function medalThumbHtml(src, emptyLabel) {
+    return src ? `<img src="${escapeHtml(src)}" alt="">` : `<span class="small muted">${escapeHtml(emptyLabel)}</span>`;
+  }
+
+  /* Colonna del Roster da cui si legge la medaglia */
+  function medalColumnHtml() {
+    const d = medalDraft;
+    if (isMedalBadge()) return '';
+
+    const usable = rosterHeaders.slice(1).filter(h => {
+      if (d.tipo.includes('BOOL')) return rosterBooleanCols.has(h);
+      if (isMedalCounter()) return !rosterBooleanCols.has(h);
+      return true;
+    });
+    const options = usable.concat(isMedalCounter() ? MEDAL_FLIGHT_STATS : []);
+    const known = options.some(h => medalKey(h) === medalKey(d.statistica));
+    const canCreate = isMedalCounter() || d.tipo.includes('BOOL');
+    const noun = isMedalCounter() ? 'contatore' : 'casella';
+
+    return `
+      <label for="md_stat">${isMedalCounter() ? 'Contatore collegato' : 'Colonna del Roster collegata'}</label>
+      <select id="md_stat" style="width:100%;">
+        ${canCreate ? `<option value="__new__" ${d.newColumn ? 'selected' : ''}>+ Crea ${noun} nuovo nel Roster</option>`.replace('casella nuovo', 'casella nuova') : ''}
+        ${!d.newColumn && !d.statistica ? '<option value="" selected>Scegli...</option>' : ''}
+        ${d.statistica && !known ? `<option value="${escapeHtml(d.statistica)}" ${d.newColumn ? '' : 'selected'}>${escapeHtml(d.statistica)} (non presente nel Roster)</option>` : ''}
+        ${options.map(h => `<option value="${escapeHtml(h)}" ${!d.newColumn && medalKey(h) === medalKey(d.statistica) ? 'selected' : ''}>${escapeHtml(h)}</option>`).join('')}
+      </select>
+      ${d.newColumn ? `
+        <input type="text" id="md_newColumn" value="${escapeHtml(d.newColumnName || '')}" placeholder="Nome della colonna" aria-label="Nome della nuova colonna" style="width:100%; margin-top:6px;">
+        <p class="small muted" style="margin:4px 0 0;">${isMedalCounter() ? 'Parte da 0 per tutti e compare in Presenze.' : 'Parte senza spunta per tutti; si assegna dal Roster.'}</p>` : ''}`;
+  }
+
+  function medalLevelHtml(level, index) {
+    const d = medalDraft;
+    const fixed = MEDAL_FIXED_CONDITIONS[level.codiceOriginale];
+    const src = level.file ? level.preview : medalImageSrc(level.immagineNastrino);
+    const ownTitle = !isMedalSingle() && !isMedalCounter() || !!level.titolo || (!d.isNew && !d.titolo);
+
+    let condition = '';
+    if (fixed) {
+      condition = `<p class="small muted">${escapeHtml(fixed)}</p>`;
+    } else if (!d.tipo.includes('BOOL')) {
+      const label = isMedalCounter() ? 'Da quante' : isMedalBadge() ? 'Velivolo (come nel Roster)' : 'Valore';
+      condition = `
+        <label>${label}</label>
+        <input type="${isMedalCounter() ? 'number' : 'text'}" ${isMedalCounter() ? 'min="1"' : ''} data-level="${index}" data-field="valore" value="${escapeHtml(level.valore)}" style="width:100%;">`;
+    }
+
+    return `
+      <div class="medal-level">
+        <div class="medal-level-ribbon">
+          <label class="medal-drop" title="Scegli il nastrino">
+            ${medalThumbHtml(src, '+ nastrino')}
+            <input type="file" accept="image/*" data-medal-file="${index}">
+          </label>
+          ${level.note ? `<span class="medal-warning small">${escapeHtml(level.note)}</span>` : ''}
+        </div>
+        <div class="medal-level-condition">${condition}</div>
+        <div class="medal-level-text">
+          ${ownTitle ? `
+            <label>Titolo di questo livello</label>
+            <input type="text" data-level="${index}" data-field="titolo" value="${escapeHtml(level.titolo)}" style="width:100%;">` : ''}
+          <label>Testo</label>
+          <textarea data-level="${index}" data-field="descrizione">${escapeHtml(level.descrizione)}</textarea>
+          ${level.immagineDettaglio ? `
+            <p class="small muted" style="margin:4px 0 0;">Usa una medaglia diversa da quella in comune.
+              <button type="button" class="btn-ghost medal-small-btn" data-use-common="${index}">Usa quella in comune</button></p>` : ''}
+        </div>
+        ${isMedalSingle() || d.levels.length < 2 ? '' : `
+          <button type="button" class="btn-ghost medal-remove" data-remove-level="${index}" title="Togli livello" aria-label="Togli livello">✕</button>`}
+      </div>`;
+  }
+
+  function renderMedalLevels() {
+    document.getElementById('medalLevels').innerHTML = medalDraft.levels.map(medalLevelHtml).join('');
+    const count = document.getElementById('md_count');
+    if (count) count.value = medalDraft.levels.length;
+  }
+
+  /* Soglia successiva: +1 nelle campagne, altrimenti 5, 10, 20, 35, 50, 75... */
+  function nextMedalThreshold() {
+    const values = medalDraft.levels.map(l => medalNumber(l.valore));
+    const max = Math.max(0, ...values);
+    if (currentMedalModel() === MEDAL_MODELS.campagna) return max + 1;
+    return MEDAL_MODELS.soglie.soglie.find(n => n > max) || max + 25;
+  }
+
+  function addMedalLevel() {
+    medalDraft.levels.push(newMedalLevel(isMedalCounter() ? nextMedalThreshold() : ''));
+  }
+
+  function removeMedalLevel(index) {
+    const [level] = medalDraft.levels.splice(index, 1);
+    if (level && level._row) medalDraft.removed.push(level);
+  }
+
+  function setMedalLevelCount(count) {
+    const target = Math.min(50, Math.max(1, Math.round(count) || 1));
+    while (medalDraft.levels.length < target) addMedalLevel();
+    while (medalDraft.levels.length > target) removeMedalLevel(medalDraft.levels.length - 1);
+  }
+
+  /* Modello ricavato dal primo testo già scritto:
+     "...in due missioni della..." -> "...in {missioni} della..." */
+  function medalTemplateFromTexts() {
+    for (const level of medalDraft.levels) {
+      const text = medalText(level.descrizione).replace(/ {2,}/g, ' ');
+      const n = medalNumber(level.valore);
+      if (!text || !n) continue;
+
+      const phrase = n === 1 ? 'una missione' : `${MEDAL_NUMBERS[n] || n} missioni`;
+      if (text.includes(phrase)) return text.replace(phrase, '{missioni}');
+
+      const digits = new RegExp(`\\b${n}\\b`);
+      if (digits.test(text)) return text.replace(digits, '{n}');
+    }
+    return undefined;
+  }
+
+  function fillMedalTemplate(template, n) {
+    const words = MEDAL_NUMBERS[n] || String(n);
+    return template
+      .replace(/\{missioni\}/g, n === 1 ? 'una missione' : `${words} missioni`)
+      .replace(/\{n\}/g, n)
+      .replace(/\{titolo\}/g, medalText(medalDraft.titolo))
+      .replace(/\bcampagna campagna\b/gi, 'campagna');
+  }
+
+  function setMedalFile(target, file) {
+    if (target.preview) URL.revokeObjectURL(target.preview);
+    target.file = file;
+    target.preview = URL.createObjectURL(file);
+  }
+
+  /* I nastrini sono tutti 400x116: avvisa se la
+     proporzione è molto diversa, perché l'immagine verrebbe deformata */
+  function checkRibbonShape(level) {
+    if (!isMedalCounter() && !['BOOL', 'TESTO'].includes(medalDraft.tipo)) return Promise.resolve();
+    return new Promise(resolve => {
+      const img = new Image();
+      img.onload = () => {
+        const ratio = img.width / img.height;
+        level.note = Math.abs(ratio - 400 / 116) > 0.5 ? 'Proporzioni diverse dagli altri nastrini (400×116)' : '';
+        resolve();
+      };
+      img.onerror = () => { level.note = 'Immagine non leggibile'; resolve(); };
+      img.src = level.preview;
+    });
+  }
+
+  function syncMedalColumnName() {
+    const d = medalDraft;
+    if (!d.newColumn || d.newColumnTouched) return;
+    const model = currentMedalModel();
+    d.newColumnName = d.titolo && model.colonna ? model.colonna(d.titolo.trim()) : '';
+    const input = document.getElementById('md_newColumn');
+    if (input) input.value = d.newColumnName;
+  }
+
+  modalBody.addEventListener('input', event => {
+    if (!medalDraft || !event.target.closest('#medalEditor')) return;
+    const { field, level } = event.target.dataset;
+
+    if (event.target.id === 'md_template') { medalDraft.template = event.target.value; return; }
+    medalDraft.dirty = true;
+
+    if (event.target.id === 'md_newColumn') {
+      medalDraft.newColumnName = event.target.value;
+      medalDraft.newColumnTouched = true;
+    } else if (field && level !== undefined) {
+      medalDraft.levels[Number(level)][field] = event.target.value;
+    } else if (field) {
+      medalDraft[field] = event.target.value;
+      if (field === 'titolo') syncMedalColumnName();
+    }
+  });
+
+  modalBody.addEventListener('change', async event => {
+    const el = event.target;
+    if (!medalDraft || !el.closest('#medalEditor')) return;
+
+    if (el.id === 'md_model') {
+      const model = MEDAL_MODELS[el.value];
+      const first = medalDraft.levels[0];
+      medalDraft.model = el.value;
+      medalDraft.tipo = model.tipo;
+      medalDraft.template = undefined;
+      medalDraft.statistica = '';
+      medalDraft.newColumn = !!model.colonna;
+      medalDraft.levels = (model.soglie || ['']).map(newMedalLevel);
+      if (first && first.file) Object.assign(medalDraft.levels[0], { file: first.file, preview: first.preview });
+      syncMedalColumnName();
+      renderMedalEditor();
+
+    } else if (el.id === 'md_stat') {
+      medalDraft.newColumn = el.value === '__new__';
+      if (!medalDraft.newColumn) medalDraft.statistica = el.value;
+      syncMedalColumnName();
+      document.getElementById('medalColumnBox').innerHTML = medalColumnHtml();
+
+    } else if (el.id === 'md_count') {
+      setMedalLevelCount(Number(el.value));
+      renderMedalLevels();
+
+    } else if (el.id === 'md_multi') {
+      const files = [...el.files].sort((a, b) => a.name.localeCompare(b.name, 'it', { numeric: true }));
+      for (const file of files) {
+        let level = medalDraft.levels.find(l => !l.file && !medalImageSrc(l.immagineNastrino));
+        if (!level) {
+          addMedalLevel();
+          level = medalDraft.levels[medalDraft.levels.length - 1];
+        }
+        setMedalFile(level, file);
+        await checkRibbonShape(level);
+      }
+      el.value = '';
+      renderMedalLevels();
+
+    } else if (el.dataset.medalFile && el.files[0]) {
+      if (el.dataset.medalFile === 'common') {
+        setMedalFile(medalDraft, el.files[0]);
+        el.parentElement.querySelectorAll('img, span').forEach(node => node.remove());
+        el.insertAdjacentHTML('beforebegin', medalThumbHtml(medalDraft.preview, ''));
+      } else {
+        const level = medalDraft.levels[Number(el.dataset.medalFile)];
+        setMedalFile(level, el.files[0]);
+        await checkRibbonShape(level);
+        renderMedalLevels();
+      }
+    } else {
+      return;
+    }
+    medalDraft.dirty = true;
+  });
+
+  modalBody.addEventListener('click', async event => {
+    const el = event.target.closest('button');
+    if (!medalDraft || !el || !el.closest('#medalEditor')) return;
+
+    if (el.id === 'md_delete') { await deleteMedalDraft(el); return; }
+
+    if (el.id === 'md_addLevel') {
+      addMedalLevel();
+    } else if (el.dataset.removeLevel) {
+      removeMedalLevel(Number(el.dataset.removeLevel));
+    } else if (el.dataset.useCommon) {
+      medalDraft.levels[Number(el.dataset.useCommon)].immagineDettaglio = '';
+    } else if (el.dataset.generate) {
+      const template = document.getElementById('md_template').value.trim();
+      if (!template) return;
+      medalDraft.levels.forEach(level => {
+        if (el.dataset.generate === 'all' || !medalText(level.descrizione)) {
+          level.descrizione = fillMedalTemplate(template, medalNumber(level.valore));
+        }
+      });
+    } else {
+      return;
+    }
+    medalDraft.dirty = true;
+    renderMedalLevels();
+  });
+
+
+  /* ---------- Salvataggio ---------- */
+
+  /* Assegna un codice univoco ai livelli che non ce l'hanno */
+  function assignMedalCodes() {
+    const d = medalDraft;
+    const ownRows = new Set(d.levels.concat(d.removed).map(l => l._row).filter(Boolean));
+    const used = new Set(medalRows.filter(r => !ownRows.has(r._row)).map(r => medalKey(r.medaglia)));
+    Object.keys(MEDAL_FIXED_CONDITIONS).forEach(code => used.add(medalKey(code)));
+    d.levels.forEach(l => { if (l.codice) used.add(medalKey(l.codice)); });
+
+    const firstCode = (d.levels.find(l => l.codiceOriginale) || {}).codiceOriginale;
+    const slug = value => slugify(value).replace(/-/g, '_').toUpperCase().slice(0, 30).replace(/_+$/, '');
+    const prefix = firstCode && isMedalCounter()
+      ? firstCode.replace(/_?\d+$/, '')
+      : (isMedalBadge() ? 'BADGE_' + slug(d.levels[0].valore) : slug(d.titolo || d.statistica)) || 'MEDAGLIA';
+
+    d.levels.forEach(level => {
+      if (level.codice) return;
+      const base = isMedalSingle() ? prefix : `${prefix}_${isMedalCounter() ? medalNumber(level.valore) : slug(level.valore)}`;
+      let code = base;
+      for (let i = 2; used.has(medalKey(code)); i++) code = `${base}_${i}`;
+      used.add(medalKey(code));
+      level.codice = code;
+    });
+  }
+
+  function validateMedalDraft() {
+    const d = medalDraft;
+    d.statistica = medalText(d.newColumn ? d.newColumnName : d.statistica);
+
+    if (isMedalBadge()) {
+      if (!medalText(d.levels[0].valore)) throw new Error('Scrivi il velivolo, come compare nel Roster.');
+      if (!d.statistica) d.statistica = 'Qualifica ' + medalText(d.levels[0].valore);
+    }
+    if (!d.statistica) throw new Error(d.newColumn ? 'Dai un nome alla nuova colonna.' : 'Scegli la colonna collegata.');
+    if (!medalText(d.titolo) && d.levels.some(l => !medalText(l.titolo))) throw new Error('Manca il titolo.');
+
+    const key = medalKey(d.statistica) + '|' + d.tipo;
+    if (key !== d.key && buildMedalGroups().some(g => g.key === key)) {
+      throw new Error(`"${d.statistica}" ha già la sua medaglia: aprila dall'elenco per aggiungere livelli.`);
+    }
+    if (d.newColumn && medalColumnExists(d.statistica)) {
+      throw new Error(`La colonna "${d.statistica}" esiste già: sceglila dal menu.`);
+    }
+
+    if (isMedalCounter()) {
+      const values = d.levels.map(l => medalNumber(l.valore));
+      if (values.some(v => v <= 0)) throw new Error('Ogni livello deve avere un numero maggiore di zero.');
+      if (new Set(values).size !== values.length) throw new Error('Due livelli hanno lo stesso numero.');
+    } else if (d.tipo.includes('TESTO') && d.levels.some(l => !medalText(l.valore))) {
+      throw new Error('Ogni livello deve avere un valore.');
+    }
+  }
+
+  async function uploadMedalImage(target, field, folder, name, maxDim, quality) {
+    if (!target.file) return;
+    const base64 = await resizeImageToWebp(target.file, maxDim, quality);
+    /* Nome sempre nuovo: le immagini restano in cache 30 giorni */
+    const path = `images/${folder}/${slugify(name)}-${Date.now().toString(36)}.webp`;
+    const result = await callApi('uploadImage', { path, base64 });
+    target[field] = result.path;
+    medalLocalPreviews[result.path] = 'data:image/webp;base64,' + base64;
+    target.file = null;
+  }
+
+  async function saveMedalDraft() {
+    if (!medalScriptReady) {
+      throw new Error('Prima aggiorna lo script Google (admin/AppsScript.gs) e crea una nuova versione della distribuzione.');
+    }
+    const d = medalDraft;
+    validateMedalDraft();
+
+    const missing = d.levels.filter(l => !l.file && !medalImageSrc(l.immagineNastrino)).length;
+    if (missing && !confirm(`${missing} livelli non hanno il nastrino: chi li raggiunge non vedrà la medaglia. Salvare lo stesso?`)) return false;
+    if (d.removed.length && !confirm(`Verranno eliminati ${d.removed.length} livelli già presenti (${d.removed.map(l => l.codiceOriginale).join(', ')}). Continuare?`)) return false;
+
+    assignMedalCodes();
+
+    const status = text => setStatus('medalSaveStatus', text, '');
+    const total = d.levels.filter(l => l.file).length + (d.file ? 1 : 0);
+    let done = 0;
+
+    if (d.file) {
+      status(`Carico le immagini ${++done}/${total}...`);
+      const name = isMedalSingle() ? d.levels[0].codice : d.titolo || d.statistica;
+      await uploadMedalImage(d, 'immagineDettaglio', 'medals', name, 1100, 0.8);
+    }
+    for (const level of d.levels) {
+      if (!level.file) continue;
+      status(`Carico le immagini ${++done}/${total}...`);
+      await uploadMedalImage(level, 'immagineNastrino', isMedalBadge() || d.tipo.includes('WINGS') ? 'badges' : 'ribbons', level.codice, 400, 0.82);
+    }
+
+    status('Salvo...');
+    const result = await callApi('saveMedalGroup', {
+      statistica: d.statistica,
+      tipo: d.tipo,
+      titolo: d.titolo,
+      immagineDettaglio: d.immagineDettaglio,
+      regolamento: d.regolamento,
+      creaColonna: d.newColumn,
+      livelli: d.levels.map(l => ({
+        _row: l._row || null,
+        codiceOriginale: l.codiceOriginale,
+        codice: l.codice,
+        valore: d.tipo.includes('BOOL') ? 'TRUE' : l.valore,
+        immagineNastrino: l.immagineNastrino,
+        descrizione: l.descrizione,
+        titolo: l.titolo,
+        immagineDettaglio: l.immagineDettaglio
+      })),
+      eliminati: d.removed.map(l => ({ _row: l._row, codiceOriginale: l.codiceOriginale }))
+    });
+
+    medalDraft = null;
+    if (result.colonnaCreata) await loadRoster();
+    await loadMedalRules();
+    if (total) setStatus('medalsStatus', 'Salvata. Le nuove immagini compaiono sul sito tra 1-2 minuti.', 'ok');
+  }
+
+  async function deleteMedalDraft(button) {
+    const rows = medalDraft.levels.concat(medalDraft.removed).filter(l => l._row);
+    const name = medalDraft.titolo || medalDraft.statistica;
+    if (!confirm(`Eliminare "${name}" con ${rows.length === 1 ? 'il suo nastrino' : `tutti i ${rows.length} livelli`}? Sparirà dalle divise dei piloti. La colonna del Roster e le immagini restano.`)) return;
+
+    button.disabled = true;
+    try {
+      if (!medalScriptReady) throw new Error('Prima aggiorna lo script Google.');
+      await callApi('saveMedalGroup', {
+        livelli: [],
+        eliminati: rows.map(l => ({ _row: l._row, codiceOriginale: l.codiceOriginale }))
+      });
+      closeModal();
+      await loadMedalRules();
+    } catch (error) {
+      alert('Errore: ' + error.message);
+      button.disabled = false;
+    }
+  }
+
+  document.getElementById('medalsList').addEventListener('click', event => {
+    const card = event.target.closest('[data-medal]');
+    if (card) openMedalEditor(card.dataset.medal);
+  });
   document.getElementById('medalsAddBtn').addEventListener('click', () => openMedalEditor(null));
   document.getElementById('medalsReloadBtn').addEventListener('click', loadMedalRules);
+  document.getElementById('medalsSearch').addEventListener('input', renderMedals);
 
 
   /* ============================================================
@@ -1283,7 +1960,13 @@
         .map(r => String(r[header] ?? '').trim())
         .filter(v => v !== '');
 
-      return values.length > 0 && values.every(v => /^\d+$/.test(v));
+      /* Una colonna ancora vuota vale come contatore se è collegata a
+         una medaglia (es. campagna appena creata) */
+      const isMedalCounterCol = medalRows.some(rule =>
+        String(rule.tipo).toUpperCase().includes('NUM') && medalKey(rule.statistica) === medalKey(header)
+      );
+
+      return (values.length > 0 || isMedalCounterCol) && values.every(v => /^\d+$/.test(v));
     });
   }
 
@@ -1311,13 +1994,19 @@
     return `<span style="display:inline-block; padding:2px 10px; border-radius:6px; font-size:12px; white-space:nowrap; background:${bg}; color:${color}; border:1px solid ${border};">${escapeHtml(label)}</span>`;
   }
 
-  function renderAttendanceForm() {
+  function renderAttendanceActivities() {
     computeAttendanceColumns();
 
     const activitySelect = document.getElementById('attendanceActivity');
+    const selected = activitySelect.value;
     activitySelect.innerHTML = attendanceActivityCols
       .map(h => `<option value="${escapeHtml(h)}">${escapeHtml(h)}</option>`)
       .join('') || '<option value="">Nessun tipo di attività trovato</option>';
+    if (attendanceActivityCols.includes(selected)) activitySelect.value = selected;
+  }
+
+  function renderAttendanceForm() {
+    renderAttendanceActivities();
 
     const dateInput = document.getElementById('attendanceDate');
     if (!dateInput.value) {

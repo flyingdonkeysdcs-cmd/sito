@@ -108,3 +108,29 @@ su GitHub: resta solo nelle Proprietà dello script.
   continuare a scrivere un percorso/URL manualmente negli stessi campi.
 - Dopo aver caricato un'immagine, il sito mostra la nuova versione
   dopo il deploy automatico di Vercel (di solito 1-2 minuti).
+
+## 7. Medaglie
+
+Nella scheda **Medaglie** ogni evento è una scheda sola, anche se nel
+foglio `RegoleMedaglie` occupa una riga per ogni livello.
+
+- **In comune, una volta sola**: immagine della medaglia, titolo,
+  contatore collegato e regolamento (compare nel popup della pagina
+  pilota).
+- **Per ogni livello**: nastrino, numero richiesto e testo.
+
+Per una nuova campagna:
+
+1. **+ Nuova medaglia**, modello "Campagna", e scrivi il titolo.
+2. Lascia "Crea contatore nuovo nel Roster": la colonna nasce da sola,
+   con 0 per tutti, e compare in **Presenze**.
+3. Imposta **quanti livelli** (uno per missione).
+4. **Carica più nastrini insieme**: vanno ai livelli in ordine di nome
+   del file (1, 2, 3...).
+5. **Compila i vuoti** scrive i testi dal modello; poi si possono
+   ritoccare uno per uno.
+6. **Salva**: solo adesso immagini e regole vengono inviate.
+
+Ogni pilota porta solo il livello più alto raggiunto. Un livello senza
+nastrino non mostra niente a chi lo raggiunge. Eliminare una medaglia
+non elimina la colonna del Roster né le immagini.

@@ -1699,6 +1699,8 @@ textarea{
 
 .ribbon-modal {
   width: min(90vw, 620px);
+  max-height: 94vh;
+  overflow-y: auto;
   background: rgba(22,24,26,0.92);
   border: 1px solid rgba(0,217,255,0.25);
   border-radius: 18px;
@@ -1733,6 +1735,28 @@ textarea{
 .ribbon-modal p {
   color: var(--text);
   line-height: 1.6;
+}
+
+.ribbon-modal-rules {
+  margin: 18px 0 0;
+  padding: 12px 16px;
+  text-align: left;
+  background: rgba(255,255,255,0.04);
+  border-radius: 10px;
+}
+
+.ribbon-modal-rules[hidden] {
+  display: none;
+}
+
+.ribbon-modal-rules h4 {
+  margin: 0 0 4px;
+  color: var(--accent-1);
+}
+
+.ribbon-modal-rules p {
+  margin: 0;
+  white-space: pre-line;
 }
 
 .ribbon-modal-extra {

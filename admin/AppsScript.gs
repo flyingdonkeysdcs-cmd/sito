@@ -106,7 +106,7 @@ function routeAction(action, payload) {
     case 'savePilotPhoto':       return savePilotPhoto(payload);
 
     case 'getMedalRules':        return getMedalRules();
-    case 'saveMedalRule':        return saveMedalRule(payload);
+    case 'saveMedalGroup':       return saveMedalGroup(payload);
 
     case 'getMissions':          return getMissions();
     case 'saveMission':          return saveMission(payload);
@@ -392,20 +392,29 @@ function savePilotPhoto(payload) {
 
 /* ----------------------------------------------------------
    REGOLE MEDAGLIERE
-   Colonne fisse (posizione, non nome intestazione):
-   A medaglia, B statistica, C tipo, D valore/soglia,
+   Una riga per ogni livello (nastrino). Colonne fisse
+   (posizione, non nome intestazione):
+   A codice, B statistica, C tipo, D valore/soglia,
    E (immagine incorporata, non gestita), F immagine nastrino,
-   G descrizione, H immagine dettaglio, I titolo.
+   G descrizione, H immagine medaglia, I titolo,
+   J (lettera colonna, non gestita), K regolamento.
+
+   Il portale mostra insieme le righe con la stessa statistica e
+   lo stesso tipo (es. le missioni di una campagna): medaglia,
+   titolo e regolamento si inseriscono una volta sola e qui
+   vengono ripetuti su ogni riga, così il sito legge il foglio
+   come prima.
    ---------------------------------------------------------- */
+
+const MEDAL_RULE_COLUMNS = 11;
 
 function getMedalRules() {
   const sheet = getSheet(SHEET_NAMES.medalRules);
   const values = sheet.getDataRange().getValues();
 
-  const rows = values.slice(1)
-    .filter(row => String(row[0] || '').trim() !== '')
+  const rows = values
     .map((row, index) => ({
-      _row: index + 2,
+      _row: index + 1, // riga reale nel foglio
       medaglia: formatCellValue(row[0]),
       statistica: formatCellValue(row[1]),
       tipo: formatCellValue(row[2]),
@@ -413,53 +422,216 @@ function getMedalRules() {
       immagineNastrino: formatCellValue(row[5]) || '',
       descrizione: formatCellValue(row[6]) || '',
       immagineDettaglio: formatCellValue(row[7]) || '',
-      titolo: formatCellValue(row[8]) || ''
-    }));
+      titolo: formatCellValue(row[8]) || '',
+      regolamento: formatCellValue(row[10]) || ''
+    }))
+    .slice(1)
+    .filter(row => String(row.medaglia || '').trim() !== '');
 
-  return { rows };
+  /* raggruppata: true dice al portale che questo script sa salvare
+     un evento intero (saveMedalGroup) */
+  return { rows, raggruppata: true };
 }
 
 
-function saveMedalRule(payload) {
-  const sheet = getSheet(SHEET_NAMES.medalRules);
-  const values = sheet.getDataRange().getValues();
+/*
+ * Salva in un colpo solo tutti i livelli di una medaglia.
+ *
+ * payload: {
+ *   statistica, tipo, titolo, immagineDettaglio, regolamento,
+ *   creaColonna: bool        crea la colonna nel Roster se manca
+ *   livelli: [{ _row, codiceOriginale, codice, valore,
+ *               immagineNastrino, descrizione,
+ *               titolo, immagineDettaglio }]   (gli ultimi due solo
+ *                            se diversi da quelli in comune)
+ *   eliminati: [{ _row, codiceOriginale }]
+ * }
+ */
+function saveMedalGroup(payload) {
+  const text = value => String(value === undefined || value === null ? '' : value).trim();
 
-  const key = String(payload.key || '').trim().toLowerCase();
-  const v = payload.values || {};
+  const statistica = text(payload.statistica);
+  const tipo = text(payload.tipo).toUpperCase();
+  const levels = payload.livelli || [];
+  const removed = payload.eliminati || [];
 
-  let targetRow = -1;
+  if (!levels.length && !removed.length) throw new Error('Nessun livello da salvare.');
+  if (levels.length && (!statistica || !tipo)) throw new Error('Mancano la statistica o il tipo.');
 
-  for (let r = 1; r < values.length; r++) {
-    if (String(values[r][0] || '').trim().toLowerCase() === key) {
-      targetRow = r + 1;
-      break;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) throw new Error('Un altro salvataggio è in corso: riprova tra poco.');
+
+  try {
+    const sheet = getSheet(SHEET_NAMES.medalRules);
+    const before = sheet.getDataRange().getDisplayValues();
+    const existing = levels.filter(level => level._row);
+    const added = levels.filter(level => !level._row);
+
+    /* --- Controlli, prima di scrivere qualsiasi cosa --- */
+
+    /* Il foglio deve essere ancora come l'ha letto il portale */
+    existing.concat(removed).forEach(level => {
+      const row = before[level._row - 1];
+      if (!row || level._row < 2 || medalNormalize(row[0]) !== medalNormalize(level.codiceOriginale)) {
+        throw new Error('Il foglio RegoleMedaglie è cambiato nel frattempo: premi "Ricarica" e riprova.');
+      }
+    });
+
+    const touchedRows = existing.concat(removed).map(level => Number(level._row));
+    const otherCodes = new Set(
+      before
+        .filter((row, index) => index > 0 && !touchedRows.includes(index + 1))
+        .map(row => medalNormalize(row[0]))
+    );
+    const seen = new Set();
+
+    levels.forEach(level => {
+      const code = medalNormalize(level.codice);
+      if (!code) throw new Error('Un livello è senza codice.');
+      if (seen.has(code)) throw new Error('Codice ripetuto: ' + level.codice);
+      seen.add(code);
+
+      const isNew = code !== medalNormalize(level.codiceOriginale);
+      if (isNew && otherCodes.has(code)) throw new Error('Codice già usato da un\'altra medaglia: ' + level.codice);
+    });
+
+    /* Piloti che hanno ora un livello rinominato o eliminato: dopo il
+       salvataggio non vanno annunciati di nuovo su Discord */
+    const changedCodes = new Set(
+      removed
+        .concat(existing.filter(level => medalNormalize(level.codice) !== medalNormalize(level.codiceOriginale)))
+        .map(level => medalNormalize(level.codiceOriginale))
+    );
+    const silentPilots = changedCodes.size
+      ? new Set(computeAllMedals()
+          .filter(item => changedCodes.has(medalNormalize(item.rule.med)))
+          .map(item => item.pilota))
+      : new Set();
+
+    /* --- Scrittura --- */
+
+    let columnCreated = false;
+    if (levels.length && payload.creaColonna) {
+      columnCreated = ensureRosterMedalColumn(statistica, tipo);
     }
+
+    if (sheet.getMaxColumns() < MEDAL_RULE_COLUMNS) {
+      sheet.insertColumnsAfter(sheet.getMaxColumns(), MEDAL_RULE_COLUMNS - sheet.getMaxColumns());
+    }
+    const headerCell = sheet.getRange(1, MEDAL_RULE_COLUMNS);
+    if (!text(headerCell.getValue())) headerCell.setValue('Regolamento');
+
+    const writeLevel = (rowNumber, level) => {
+      sheet.getRange(rowNumber, 1, 1, 4).setValues([[
+        text(level.codice), statistica, tipo, text(level.valore)
+      ]]);
+      sheet.getRange(rowNumber, 6, 1, 4).setValues([[
+        text(level.immagineNastrino),
+        text(level.descrizione),
+        text(level.immagineDettaglio) || text(payload.immagineDettaglio),
+        text(level.titolo) || text(payload.titolo)
+      ]]);
+      sheet.getRange(rowNumber, MEDAL_RULE_COLUMNS).setValue(text(payload.regolamento));
+    };
+
+    existing.forEach(level => writeLevel(Number(level._row), level));
+
+    /* Dal basso verso l'alto, così i numeri di riga restano validi */
+    removed.map(level => Number(level._row))
+      .sort((a, b) => b - a)
+      .forEach(rowNumber => sheet.deleteRow(rowNumber));
+
+    /* Livelli nuovi: subito sotto gli altri dello stesso evento,
+       oppure in fondo al foglio */
+    if (added.length) {
+      SpreadsheetApp.flush();
+      const current = sheet.getDataRange().getDisplayValues();
+      let anchor = 1;
+      let last = 1;
+
+      current.forEach((row, index) => {
+        if (index === 0 || !text(row[0])) return;
+        last = index + 1;
+        if (medalNormalize(row[1]) === medalNormalize(statistica) && text(row[2]).toUpperCase() === tipo) {
+          anchor = index + 1;
+        }
+      });
+      if (anchor === 1) anchor = last;
+
+      sheet.insertRowsAfter(anchor, added.length);
+      added.forEach((level, index) => writeLevel(anchor + 1 + index, level));
+    }
+
+    SpreadsheetApp.flush();
+
+    if (silentPilots.size) {
+      registerMedalsSilently(silentPilots, statistica || text(before[removed[0]._row - 1][1]));
+    }
+
+    return { salvati: levels.length, eliminati: removed.length, colonnaCreata: columnCreated };
+
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+/* Aggiunge al Roster la colonna di una nuova medaglia, dopo l'ultima
+   con intestazione: contatore a 0 oppure casella di spunta.
+   Restituisce false se la colonna esiste già. */
+function ensureRosterMedalColumn(name, tipo) {
+  const sheet = getSheet(SHEET_NAMES.roster);
+  const values = sheet.getDataRange().getDisplayValues();
+  const headers = values[0].map(h => String(h || '').trim());
+
+  if (headers.some(h => medalNormalize(h) === medalNormalize(name))) return false;
+
+  let index = headers.reduce((last, header, i) => (header ? i : last), 0) + 1;
+  while (index < headers.length && values.some(row => String(row[index] || '').trim() !== '')) index++;
+
+  const column = index + 1;
+  if (column > sheet.getMaxColumns()) sheet.insertColumnAfter(sheet.getMaxColumns());
+
+  const rowCount = values.length;
+  sheet.getRange(1, column - 1, rowCount, 1)
+    .copyTo(sheet.getRange(1, column, rowCount, 1), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+  sheet.getRange(1, column).setValue(name);
+
+  const isCheckbox = tipo.includes('BOOL');
+  const isCounter = tipo.includes('NUM');
+
+  if (isCheckbox || isCounter) {
+    values.forEach((row, i) => {
+      if (i === 0 || !String(row[0] || '').trim()) return;
+      const cell = sheet.getRange(i + 1, column);
+      if (isCheckbox) cell.insertCheckboxes();
+      cell.setValue(isCheckbox ? false : 0);
+    });
   }
 
-  if (targetRow === -1) {
-    sheet.appendRow([
-      payload.key || '',
-      v.statistica || '',
-      v.tipo || '',
-      v.valore || '',
-      '',
-      v.immagineNastrino || '',
-      v.descrizione || '',
-      v.immagineDettaglio || '',
-      v.titolo || ''
-    ]);
-    return { created: true };
-  }
+  SpreadsheetApp.flush();
+  return true;
+}
 
-  sheet.getRange(targetRow, 2, 1, 1).setValue(v.statistica || '');
-  sheet.getRange(targetRow, 3, 1, 1).setValue(v.tipo || '');
-  sheet.getRange(targetRow, 4, 1, 1).setValue(v.valore || '');
-  sheet.getRange(targetRow, 6, 1, 1).setValue(v.immagineNastrino || '');
-  sheet.getRange(targetRow, 7, 1, 1).setValue(v.descrizione || '');
-  sheet.getRange(targetRow, 8, 1, 1).setValue(v.immagineDettaglio || '');
-  sheet.getRange(targetRow, 9, 1, 1).setValue(v.titolo || '');
 
-  return { created: false };
+/* Segna come già annunciate le medaglie attuali di questi piloti per
+   una statistica (dopo aver rinominato o eliminato dei livelli) */
+function registerMedalsSilently(pilots, statistica) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.medalAnnouncements);
+  if (!sheet) return;
+
+  const known = new Set(
+    sheet.getDataRange().getDisplayValues().slice(1)
+      .map(row => medalNormalize(row[0]) + '|' + medalNormalize(row[1]))
+  );
+
+  computeAllMedals()
+    .filter(item =>
+      pilots.has(item.pilota) &&
+      medalNormalize(item.rule.statistica) === medalNormalize(statistica) &&
+      !known.has(medalNormalize(item.pilota) + '|' + medalNormalize(item.rule.med))
+    )
+    .forEach(item => sheet.appendRow([item.pilota, item.rule.med, item.rule.titolo, 'regola modificata']));
 }
 
 
@@ -1454,7 +1626,7 @@ function publishToInstagram(config, imageUrl, caption) {
    ---------------------------------------------------------- */
 
 const MEDAL_CHECK_ACTIONS = [
-  'saveRosterPilot', 'recordAttendance', 'saveMedalRule', 'importFlightStats'
+  'saveRosterPilot', 'recordAttendance', 'saveMedalGroup', 'importFlightStats'
 ];  // più 'uploadServerStats', gestita a parte in doPost
 
 const MEDAL_SITE_URL = 'https://www.flyingdonkeysvirtualsquadron.it';

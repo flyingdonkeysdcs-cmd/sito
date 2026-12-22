@@ -612,6 +612,8 @@ document.addEventListener('DOMContentLoaded', () => {
        G descrizione         testo del popup
        H immagineDettaglio   immagine extra nel popup
        I titolo              titolo del popup
+       K regolamento         come si ottiene (uguale su tutte le righe
+                             della stessa medaglia)
   ------------------------------------------------------------ */
 
   function parseMedalRules(rulesRows) {
@@ -623,7 +625,8 @@ document.addEventListener('DOMContentLoaded', () => {
       img:               String(row[5] || '').trim(),
       descrizione:       String(row[6] || '').trim(),
       immagineDettaglio: String(row[7] || '').trim(),
-      titolo:            String(row[8] || '').trim()
+      titolo:            String(row[8] || '').trim(),
+      regolamento:       String(row[10] || '').trim()
     }));
   }
 
@@ -806,6 +809,7 @@ document.addEventListener('DOMContentLoaded', () => {
         class="${extraClass}"
         data-title="${escapeHTML(rule.titolo || rule.med || '')}"
         data-description="${escapeHTML(rule.descrizione || '')}"
+        data-rules="${escapeHTML(rule.regolamento || '')}"
         data-image="${escapeHTML(imageUrl)}"
         data-extra="${escapeHTML(extraImageUrl)}"
         loading="lazy"
@@ -965,6 +969,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const ribbonModalTitle       = document.getElementById('ribbonModalTitle');
     const ribbonModalDescription = document.getElementById('ribbonModalDescription');
     const ribbonModalExtraImage  = document.getElementById('ribbonModalExtraImage');
+    const ribbonModalRules       = document.getElementById('ribbonModalRules');
+    const ribbonModalRulesText   = document.getElementById('ribbonModalRulesText');
     const closeRibbonModal       = document.getElementById('closeRibbonModal');
 
     document.querySelectorAll('.ribbon-clickable').forEach(ribbon => {
@@ -983,6 +989,11 @@ document.addEventListener('DOMContentLoaded', () => {
         ribbonModalImage.src = ribbon.dataset.image || '';
         ribbonModalTitle.textContent = ribbon.dataset.title || '';
         ribbonModalDescription.textContent = ribbon.dataset.description || '';
+
+        if (ribbonModalRules && ribbonModalRulesText) {
+          ribbonModalRulesText.textContent = ribbon.dataset.rules || '';
+          ribbonModalRules.hidden = !ribbon.dataset.rules;
+        }
 
         if (ribbon.dataset.extra) {
           ribbonModalExtraImage.src = ribbon.dataset.extra;
