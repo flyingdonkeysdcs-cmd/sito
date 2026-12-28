@@ -5683,7 +5683,10 @@ section[id]{
     position: absolute;
 
     left: calc(50% + 115px);
-    bottom: 500px;
+
+    /* Prima riga sotto la punta della patta, poi si scende.
+       Stessa quota di .pilot-plates sull'altro taschino */
+    top: 314px;
 
     transform: translateX(-50%);
 
@@ -5978,17 +5981,11 @@ section[id]{
   }
 
   .pilot-plates {
-    top: 317px;
+    top: 314px; /* come .pilot-qualification-badges */
     width: 114px;
     flex-wrap: wrap;
     justify-content: center;
     gap: 2px;
-  }
-
-  /* Come .pilot-qualification-badges, sull'altro taschino */
-  .pilot-plates.only-pins {
-    top: auto;
-    bottom: 500px;
   }
 
   .pilot-plate-slot {

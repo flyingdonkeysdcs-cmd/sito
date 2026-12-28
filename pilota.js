@@ -963,10 +963,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const visible = plates.slice(0, MAX_PLATES);
 
-    /* Solo distintivi con immagine: stessa disposizione delle qualifiche
-       velivolo. Con targhette di testo si parte da sotto la patta. */
-    pilotPlates.classList.toggle('only-pins', visible.every(rule => safeAssetUrl(rule.imgTarga)));
-
     pilotPlates.innerHTML = visible.map(rule => {
       if (safeAssetUrl(rule.imgTarga)) {
         return `<div class="pilot-plate-slot has-image">${medalImageHTML(rule, 'ribbon-clickable pilot-plate-image', rule.imgTarga)}</div>`;
