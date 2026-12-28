@@ -123,6 +123,41 @@ const FD = (() => {
   }
 
 
+  /*
+   * Anni compiuti da una data gg/mm/aaaa a oggi (null se la data manca).
+   * Copiata in admin/AppsScript.gs (serviceYears): tenerle uguali.
+   */
+  function serviceYears(value) {
+    const text = String(value || '').trim();
+    const match = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (!match) return null;
+
+    const now = new Date();
+    const [day, month, year] = match.slice(1).map(Number);
+    const beforeAnniversary =
+      now.getMonth() + 1 < month || (now.getMonth() + 1 === month && now.getDate() < day);
+
+    return Math.max(0, now.getFullYear() - year - (beforeAnniversary ? 1 : 0));
+  }
+
+  /*
+   * Roster: "Anni di Attività" si calcola sempre da "Anno di Iscrizione".
+   * Il valore scritto nel foglio resta solo per chi non ha la data.
+   */
+  function withServiceYears(rows) {
+    const headers = (rows[0] || []).map(header => String(header || '').trim());
+    const joined = headers.indexOf('Anno di Iscrizione');
+    const years = headers.indexOf('Anni di Attività');
+    if (joined === -1 || years === -1) return rows;
+
+    rows.slice(1).forEach(row => {
+      const value = serviceYears(row[joined]);
+      if (value !== null) row[years] = String(value);
+    });
+    return rows;
+  }
+
+
   /* Parser CSV (gestisce virgolette, "" escapate e a capo CRLF) */
   function parseCSV(text) {
     const rows = [];
@@ -178,7 +213,7 @@ const FD = (() => {
       throw new Error('Impossibile leggere il foglio Google');
     }
 
-    return parseCSV(await response.text());
+    return withServiceYears(parseCSV(await response.text()));
   }
 
 

@@ -833,6 +833,16 @@
   }
 
   function rosterFieldHtml(header, value) {
+    /* Calcolati da sito e script: qui non si scrivono */
+    if (header === 'Anni di Attività') {
+      return `
+        <div>
+          <label for="rf_${cssId(header)}">${escapeHtml(header)}</label>
+          <input type="hidden" id="rf_${cssId(header)}" value="${escapeHtml(value)}">
+          <input type="text" disabled value="Automatici, da Anno di Iscrizione" style="width:100%;">
+        </div>`;
+    }
+
     if (rosterBooleanCols.has(header)) {
       const checked = String(value ?? '').trim().toUpperCase() === 'TRUE';
       return `
