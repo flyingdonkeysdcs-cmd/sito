@@ -1294,6 +1294,7 @@
             ${medalThumbHtml(d.file ? d.preview : medalImageSrc(d.immagineDettaglio), 'Scegli immagine')}
             <input type="file" accept="image/*" data-medal-file="common">
           </label>
+          ${d.file || medalImageSrc(d.immagineDettaglio) ? '<button type="button" class="btn-ghost medal-small-btn" id="md_clearCommon" style="margin-top:6px;">Togli immagine</button>' : ''}
         </div>
         <div>
           <label for="md_titolo">Titolo${d.isNew || d.titolo ? '' : ' in comune (vuoto: ogni livello usa il suo)'}</label>
@@ -1574,8 +1575,7 @@
     } else if (el.dataset.medalFile && el.files[0]) {
       if (el.dataset.medalFile === 'common') {
         setMedalFile(medalDraft, el.files[0]);
-        el.parentElement.querySelectorAll('img, span').forEach(node => node.remove());
-        el.insertAdjacentHTML('beforebegin', medalThumbHtml(medalDraft.preview, ''));
+        renderMedalEditor();
       } else {
         const level = medalDraft.levels[Number(el.dataset.medalFile)];
         setMedalFile(level, el.files[0]);
@@ -1593,6 +1593,14 @@
     if (!medalDraft || !el || !el.closest('#medalEditor')) return;
 
     if (el.id === 'md_delete') { await deleteMedalDraft(el); return; }
+
+    if (el.id === 'md_clearCommon') {
+      medalDraft.file = null;
+      medalDraft.immagineDettaglio = '';
+      medalDraft.dirty = true;
+      renderMedalEditor();
+      return;
+    }
 
     if (el.id === 'md_addLevel') {
       addMedalLevel();
