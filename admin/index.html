@@ -1724,7 +1724,8 @@
       if (!level.file) continue;
       status(`Carico le immagini ${++done}/${total}...`);
       const folder = isMedalPlate() ? 'targhette' : isMedalBadge() || d.tipo.includes('WINGS') ? 'badges' : 'ribbons';
-      await uploadMedalImage(level, medalImageField(), folder, level.codice, isMedalPlate() ? 420 : 400, 0.85);
+      /* Nastrini 400 px, badge, ali e targhette 1100: come gli originali */
+      await uploadMedalImage(level, medalImageField(), folder, level.codice, folder === 'ribbons' ? 400 : 1100, 0.82);
     }
 
     status('Salvo...');
