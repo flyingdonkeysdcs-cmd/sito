@@ -5947,17 +5947,13 @@ section[id]{
   fill: #2a1c05;
 }
 
-.pilot-plate-slot.has-image {
-  height: auto !important;
-}
-
-/* Proporzioni originali, entro la larghezza e l'altezza disponibili */
+/* Proporzioni originali, entro lo spazio del distintivo */
 .pilot-plate-image {
   display: block;
   width: auto;
   height: auto;
   max-width: 100%;
-  max-height: var(--plate-image-height, 18px);
+  max-height: 100%;
   margin: 0 auto;
 }
 
@@ -5983,12 +5979,40 @@ section[id]{
 
   .pilot-plates {
     top: 317px;
-    flex-direction: column;
+    width: 114px;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 2px;
+  }
+
+  /* Come .pilot-qualification-badges, sull'altro taschino */
+  .pilot-plates.only-pins {
+    top: auto;
+    bottom: 500px;
   }
 
   .pilot-plate-slot {
     width: 84px;
     height: 18px;
+  }
+
+  /* Stesse misure di .qualification-badge-slot e della sua immagine */
+  .pilot-plate-slot.has-image {
+    width: 52px;
+    height: 30px;
+    flex: 0 0 52px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 0;
+  }
+
+  .pilot-plate-slot.has-image .pilot-plate-image {
+    width: auto;
+    height: 28px;
+    max-width: 50px;
+    max-height: 28px;
+    object-fit: contain;
   }
 }
 
@@ -6003,6 +6027,10 @@ section[id]{
     align-items: center;
     gap: 8px;
     margin-top: 14px;
+  }
+
+  .pilot-plate-slot.has-image {
+    height: auto;
   }
 
   .pilot-plate-image {
