@@ -397,7 +397,13 @@ function savePilotPhoto(payload) {
    A codice, B statistica, C tipo, D valore/soglia,
    E (immagine incorporata, non gestita), F immagine nastrino,
    G descrizione, H immagine medaglia, I titolo,
-   J (lettera colonna, non gestita), K regolamento.
+   J (lettera colonna, non gestita), K regolamento,
+   L ritirata ("SI" = tolta dal medagliere, i dati restano),
+   M immagine targhetta (solo per i tipi _TARGA).
+
+   Il suffisso del tipo dice dove compare sulla divisa: nessuno =
+   nastrino, _TARGA = targhetta sul taschino destro, _WINGS =
+   brevetto, _BADGE = abilitazione velivolo.
 
    Il portale mostra insieme le righe con la stessa statistica e
    lo stesso tipo (es. le missioni di una campagna): medaglia,
@@ -406,7 +412,8 @@ function savePilotPhoto(payload) {
    come prima.
    ---------------------------------------------------------- */
 
-const MEDAL_RULE_COLUMNS = 11;
+const MEDAL_RULE_HEADERS = ['Regolamento', 'Ritirata', 'Immagine targhetta']; // da K in poi
+const MEDAL_RULE_COLUMNS = 10 + MEDAL_RULE_HEADERS.length;
 
 function getMedalRules() {
   const sheet = getSheet(SHEET_NAMES.medalRules);
@@ -423,14 +430,16 @@ function getMedalRules() {
       descrizione: formatCellValue(row[6]) || '',
       immagineDettaglio: formatCellValue(row[7]) || '',
       titolo: formatCellValue(row[8]) || '',
-      regolamento: formatCellValue(row[10]) || ''
+      regolamento: formatCellValue(row[10]) || '',
+      ritirata: medalIsRetired(row[11]),
+      immagineTarga: formatCellValue(row[12]) || ''
     }))
     .slice(1)
     .filter(row => String(row.medaglia || '').trim() !== '');
 
-  /* raggruppata: true dice al portale che questo script sa salvare
-     un evento intero (saveMedalGroup) */
-  return { rows, raggruppata: true };
+  /* Il portale salva solo se lo script conosce tutte le colonne:
+     aumentare la versione quando se ne aggiungono */
+  return { rows, versione: 2 };
 }
 
 
@@ -439,9 +448,10 @@ function getMedalRules() {
  *
  * payload: {
  *   statistica, tipo, titolo, immagineDettaglio, regolamento,
+ *   ritirata: bool           tolta dal medagliere
  *   creaColonna: bool        crea la colonna nel Roster se manca
  *   livelli: [{ _row, codiceOriginale, codice, valore,
- *               immagineNastrino, descrizione,
+ *               immagineNastrino, immagineTarga, descrizione,
  *               titolo, immagineDettaglio }]   (gli ultimi due solo
  *                            se diversi da quelli in comune)
  *   eliminati: [{ _row, codiceOriginale }]
@@ -518,8 +528,10 @@ function saveMedalGroup(payload) {
     if (sheet.getMaxColumns() < MEDAL_RULE_COLUMNS) {
       sheet.insertColumnsAfter(sheet.getMaxColumns(), MEDAL_RULE_COLUMNS - sheet.getMaxColumns());
     }
-    const headerCell = sheet.getRange(1, MEDAL_RULE_COLUMNS);
-    if (!text(headerCell.getValue())) headerCell.setValue('Regolamento');
+    MEDAL_RULE_HEADERS.forEach((header, index) => {
+      const cell = sheet.getRange(1, 11 + index);
+      if (!text(cell.getValue())) cell.setValue(header);
+    });
 
     const writeLevel = (rowNumber, level) => {
       sheet.getRange(rowNumber, 1, 1, 4).setValues([[
@@ -531,7 +543,11 @@ function saveMedalGroup(payload) {
         text(level.immagineDettaglio) || text(payload.immagineDettaglio),
         text(level.titolo) || text(payload.titolo)
       ]]);
-      sheet.getRange(rowNumber, MEDAL_RULE_COLUMNS).setValue(text(payload.regolamento));
+      sheet.getRange(rowNumber, 11, 1, 3).setValues([[
+        text(payload.regolamento),
+        payload.ritirata ? 'SI' : '',
+        text(level.immagineTarga)
+      ]]);
     };
 
     existing.forEach(level => writeLevel(Number(level._row), level));
@@ -1669,12 +1685,23 @@ function medalNumber(value) {
   return isNaN(number) ? 0 : number;
 }
 
+/* Colonna "Ritirata" di RegoleMedaglie (uguale a pilota.js) */
+function medalIsRetired(value) {
+  return ['si', 'sì', 'true', 'vero', 'x'].includes(medalNormalize(value));
+}
+
+/* Una targhetta può non avere immagine: il sito la disegna col titolo */
+function medalCanShow(rule) {
+  return !!rule.img || rule.tipo.includes('TARGA');
+}
+
 function medalIsTrue(value) {
   return ['TRUE', 'VERO'].includes(String(value || '').trim().toUpperCase());
 }
 
 
-/* Regole dal foglio RegoleMedaglie (stesse colonne di pilota.js) */
+/* Regole dal foglio RegoleMedaglie (stesse colonne di pilota.js),
+   senza le medaglie ritirate */
 function readMedalRulesForAnnouncements() {
   return getSheet(SHEET_NAMES.medalRules).getDataRange().getDisplayValues()
     .slice(1)
@@ -1686,8 +1713,11 @@ function readMedalRulesForAnnouncements() {
       img:               String(row[5] || '').trim(),
       descrizione:       String(row[6] || '').trim(),
       immagineDettaglio: String(row[7] || '').trim(),
-      titolo:            String(row[8] || '').trim()
-    }));
+      titolo:            String(row[8] || '').trim(),
+      ritirata:          medalIsRetired(row[11]),
+      imgTarga:          String(row[12] || '').trim()
+    }))
+    .filter(rule => !rule.ritirata);
 }
 
 
@@ -1747,7 +1777,7 @@ function computeMedalsForPilot(headers, allRows, rules, pilotRow) {
   ].filter(Boolean);
 
   rules.forEach(rule => {
-    if (!rule.med || !rule.img || !rule.statistica) return;
+    if (!rule.med || !medalCanShow(rule) || !rule.statistica) return;
     if (MEDAL_SPECIAL.includes(rule.med)) return;
     if (!rule.tipo.includes('BOOL') && !rule.tipo.includes('TESTO')) return;
     if (rule.med === 'FCR' && isVet) return;
@@ -1767,7 +1797,7 @@ function computeMedalsForPilot(headers, allRows, rules, pilotRow) {
 
   if (isVet) {
     const fcrVet = rules.find(rule => rule.med === 'FCR_VET');
-    if (fcrVet && fcrVet.img) medals.unshift(fcrVet);
+    if (fcrVet && medalCanShow(fcrVet)) medals.unshift(fcrVet);
   }
 
   const numericStats = Array.from(new Set(
@@ -1784,7 +1814,7 @@ function computeMedalsForPilot(headers, allRows, rules, pilotRow) {
       )
       .sort((a, b) => medalNumber(b.valore) - medalNumber(a.valore))[0];
 
-    if (best && best.img) medals.push(best);
+    if (best && medalCanShow(best)) medals.push(best);
   });
 
   const astraValue = medalNumber(valStat(MEDAL_ASTRA_STAT));
@@ -1794,7 +1824,7 @@ function computeMedalsForPilot(headers, allRows, rules, pilotRow) {
   if (astraValue >= MEDAL_ASTRA_MIN) {
     const code = astraValue === astraMax ? 'ASTRA_MAJ' : 'ASTRA';
     const astraRule = rules.find(rule => rule.med === code);
-    if (astraRule && astraRule.img) medals.push(astraRule);
+    if (astraRule && medalCanShow(astraRule)) medals.push(astraRule);
   }
 
   return medals;
@@ -1838,10 +1868,11 @@ function postMedalToDiscord(webhookUrl, pilota, rule, options) {
 
   const kind = rule.tipo.includes('WINGS')
     ? 'il brevetto'
-    : rule.tipo.includes('BADGE') ? "l'abilitazione" : 'la medaglia';
+    : rule.tipo.includes('BADGE') ? "l'abilitazione"
+    : rule.tipo.includes('TARGA') ? 'la targhetta' : 'la medaglia';
 
   const title = (rule.titolo || rule.med).trim();
-  const ribbon = medalAbsoluteUrl(rule.img);
+  const ribbon = medalAbsoluteUrl(rule.tipo.includes('TARGA') ? rule.imgTarga : rule.img);
   const medal = medalAbsoluteUrl(rule.immagineDettaglio);
   const pilotUrl = MEDAL_SITE_URL + '/pilota.html?nome=' + encodeURIComponent(pilota);
 

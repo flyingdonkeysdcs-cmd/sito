@@ -157,6 +157,10 @@
   .medal-card-ribbons img,.medal-card-ribbons i{height:18px;width:55px;object-fit:contain;border-radius:2px;}
   .medal-card-ribbons i{border:1px dashed rgba(255,255,255,0.3);}
   .medal-warning{color:#facc15;}
+  .medal-card.retired{opacity:0.55;}
+  .medal-card.retired img{filter:grayscale(1);}
+  .medal-plate-chip{font-style:normal;font-weight:700;font-size:0.68rem;text-transform:uppercase;color:#2a1c05;background:linear-gradient(180deg,#f0d891,#c79a3f 50%,#dcbc68);border-radius:3px;padding:2px 8px;}
+  .medal-retire{display:flex;gap:8px;align-items:baseline;color:var(--text);font-size:0.9rem;cursor:pointer;margin-bottom:12px;}
   .medal-common{display:grid;grid-template-columns:170px 1fr;gap:18px;margin-top:6px;}
   .medal-drop{display:flex;align-items:center;justify-content:center;position:relative;margin:0;cursor:pointer;background:var(--panel-2);border:1px dashed rgba(255,255,255,0.25);border-radius:8px;overflow:hidden;width:175px;height:57px;text-align:center;}
   .medal-drop:hover,.medal-drop:focus-within{border-color:var(--accent);}
@@ -1039,15 +1043,25 @@
     },
     singolo: { label: 'Riconoscimento singolo (sì / no)', tipo: 'BOOL', colonna: titolo => titolo },
     testo:   { label: 'Valore di una colonna (es. Livello Pilota)', tipo: 'TESTO' },
+    targa:   { label: 'Targhetta brevetto sul taschino (sì / no)', tipo: 'BOOL_TARGA', colonna: titolo => titolo },
     badge:   { label: 'Abilitazione velivolo (badge)', tipo: 'TESTO_BADGE' },
     brevetto:{ label: 'Brevetto (ali sulla divisa)', tipo: 'TESTO_WINGS' }
   };
 
+  /* Dove compare sulla divisa = suffisso del tipo */
+  const MEDAL_PLACES = [
+    { suffix: '', label: 'Nastrino, sul taschino sinistro' },
+    { suffix: '_TARGA', label: 'Targhetta brevetto, sul taschino destro' },
+    { suffix: '_WINGS', label: 'Brevetto (ali), sopra il taschino destro' }
+  ];
+
   const MEDAL_SECTIONS = [
+    { title: 'Targhette brevetto', match: tipo => tipo.includes('TARGA') },
     { title: 'Campagne e contatori', match: tipo => tipo.includes('NUM') },
     { title: 'Riconoscimenti', match: tipo => tipo === 'BOOL' },
     { title: 'Livelli e brevetti', match: tipo => !tipo.includes('BADGE') },
-    { title: 'Abilitazioni velivolo', match: () => true }
+    { title: 'Abilitazioni velivolo', match: () => true },
+    { title: 'Ritirate dal medagliere', match: () => true, retired: true }
   ];
 
   const MEDAL_NUMBERS = ['zero', 'una', 'due', 'tre', 'quattro', 'cinque', 'sei', 'sette', 'otto',
@@ -1101,6 +1115,8 @@
         codice: duplicate ? '' : code, // vuoto = da rigenerare al salvataggio
         valore: medalText(row.valore),
         immagineNastrino: medalText(row.immagineNastrino),
+        immagineTarga: medalText(row.immagineTarga),
+        ritirata: !!row.ritirata,
         descrizione: medalText(row.descrizione),
         titolo: medalText(row.titolo),
         immagineDettaglio: medalText(row.immagineDettaglio),
@@ -1111,6 +1127,7 @@
     return [...groups.values()].map(group => {
       group.titolo = medalCommonValue(group.levels.map(l => l.titolo));
       group.immagineDettaglio = medalCommonValue(group.levels.map(l => l.immagineDettaglio));
+      group.ritirata = group.levels.every(l => l.ritirata);
       group.regolamento = (group.levels.find(l => l.regolamento) || {}).regolamento || '';
 
       /* Nei livelli resta solo ciò che è diverso dal valore in comune */
@@ -1136,13 +1153,14 @@
 
   function medalGroupWarnings(group) {
     const warnings = [];
+    if (group.ritirata) return warnings;
     if (group.duplicates.length) {
       warnings.push(`Codice ripetuto (${group.duplicates.join(', ')}): apri e salva per correggerlo.`);
     }
     if (rosterHeaders.length && !group.tipo.includes('BADGE') && !medalColumnExists(group.statistica)) {
       warnings.push('La colonna collegata non esiste nel Roster.');
     }
-    const missing = group.levels.filter(l => !medalImageSrc(l.immagineNastrino)).length;
+    const missing = group.tipo.includes('TARGA') ? 0 : group.levels.filter(l => !medalImageSrc(l.immagineNastrino)).length;
     if (missing) warnings.push(`${missing} ${missing === 1 ? 'livello' : 'livelli'} senza nastrino.`);
     if (group.tipo.includes('NUM')) {
       const values = group.levels.map(l => medalNumber(l.valore));
@@ -1156,7 +1174,7 @@
     try {
       const data = await callApi('getMedalRules', {});
       medalRows = data.rows;
-      medalScriptReady = !!data.raggruppata;
+      medalScriptReady = data.versione >= 2;
       document.getElementById('medalsScriptWarning').hidden = medalScriptReady;
       renderMedals();
       renderAttendanceActivities();
@@ -1178,7 +1196,7 @@
 
     const used = new Set();
     container.innerHTML = MEDAL_SECTIONS.map(section => {
-      const items = groups.filter(g => !used.has(g.key) && section.match(g.tipo));
+      const items = groups.filter(g => !used.has(g.key) && !!section.retired === g.ritirata && section.match(g.tipo));
       items.forEach(g => used.add(g.key));
       if (!items.length) return '';
       return `
@@ -1192,14 +1210,16 @@
     const warnings = medalGroupWarnings(group);
 
     return `
-      <button type="button" class="medal-card" data-medal="${escapeHtml(group.key)}">
+      <button type="button" class="medal-card ${group.ritirata ? 'retired' : ''}" data-medal="${escapeHtml(group.key)}">
         ${medalSrc ? `<img class="medal-card-medal" src="${escapeHtml(medalSrc)}" alt="" loading="lazy">` : ''}
         <span class="medal-card-body">
           <strong>${escapeHtml(group.titolo || group.statistica)}</strong>
           <span class="muted small">${escapeHtml(group.statistica)}</span>
           <span class="medal-card-ribbons">
             ${group.levels.map(level => {
-              const src = medalImageSrc(level.immagineNastrino);
+              const plate = group.tipo.includes('TARGA');
+              const src = medalImageSrc(plate ? level.immagineTarga : level.immagineNastrino);
+              if (plate && !src) return `<em class="medal-plate-chip">${escapeHtml(level.titolo || group.titolo)}</em>`;
               return src
                 ? `<img src="${escapeHtml(src)}" alt="${escapeHtml(level.valore)}" title="${escapeHtml(level.valore)}" loading="lazy">`
                 : '<i title="Nastrino mancante"></i>';
@@ -1233,11 +1253,13 @@
   }
 
   function newMedalLevel(valore) {
-    return { codiceOriginale: '', codice: '', valore: String(valore ?? ''), immagineNastrino: '',
+    return { codiceOriginale: '', codice: '', valore: String(valore ?? ''), immagineNastrino: '', immagineTarga: '',
       descrizione: '', titolo: '', immagineDettaglio: '' };
   }
 
   const isMedalCounter = () => medalDraft.tipo.includes('NUM');
+  const isMedalPlate = () => medalDraft.tipo.includes('TARGA');
+  const medalImageField = () => (isMedalPlate() ? 'immagineTarga' : 'immagineNastrino');
   const isMedalBadge = () => medalDraft.tipo.includes('BADGE');
   const isMedalSingle = () => medalDraft.tipo.includes('BOOL') || isMedalBadge();
 
@@ -1260,6 +1282,11 @@
             `<option value="${id}" ${id === d.model ? 'selected' : ''}>${escapeHtml(m.label)}</option>`).join('')}
         </select>` : ''}
 
+      <label class="medal-retire">
+        <input type="checkbox" id="md_retired" ${d.ritirata ? 'checked' : ''}>
+        <span>Ritirata dal medagliere <span class="muted small">(sparisce da tutte le divise e non si assegna più; dati e immagini restano, si può rimettere)</span></span>
+      </label>
+
       <div class="medal-common">
         <div class="medal-common-image">
           <label>Medaglia in comune</label>
@@ -1271,13 +1298,20 @@
         <div>
           <label for="md_titolo">Titolo${d.isNew || d.titolo ? '' : ' in comune (vuoto: ogni livello usa il suo)'}</label>
           <input type="text" id="md_titolo" data-field="titolo" value="${escapeHtml(d.titolo)}" placeholder="${d.model === 'campagna' ? 'es. Levantine 2027' : ''}" style="width:100%;">
+          ${isMedalBadge() ? '' : `
+            <label for="md_place">Dove compare sulla divisa</label>
+            <select id="md_place" style="width:100%;">
+              ${MEDAL_PLACES.filter(place => place.suffix !== '_WINGS' || !isMedalCounter()).map(place =>
+                `<option value="${place.suffix}" ${medalPlace(d.tipo) === place.suffix ? 'selected' : ''}>${place.label}</option>`).join('')}
+            </select>`}
           <div id="medalColumnBox">${medalColumnHtml()}</div>
           <label for="md_regolamento">Regolamento (come si ottiene, mostrato nella pagina pilota)</label>
           <textarea id="md_regolamento" data-field="regolamento" placeholder="Es. Una presenza vale se il pilota partecipa alla missione dal briefing al debriefing...">${escapeHtml(d.regolamento)}</textarea>
         </div>
       </div>
 
-      <h3 class="medal-levels-title">${isMedalSingle() ? 'Nastrino e testo' : 'Livelli: un nastrino e un testo ciascuno'}</h3>
+      <h3 class="medal-levels-title">${isMedalPlate() ? 'Targhetta e testo' : isMedalSingle() ? 'Nastrino e testo' : 'Livelli: un nastrino e un testo ciascuno'}</h3>
+      ${isMedalPlate() ? '<p class="small muted" style="margin:-6px 0 10px;">Senza immagine la targhetta è dorata con inciso il titolo. Per un\'immagine tua: circa 420×90. Sul taschino ne stanno 4.</p>' : ''}
 
       ${isMedalSingle() ? '' : `
         <div class="toolbar">
@@ -1285,11 +1319,11 @@
             <span class="small muted">Quanti livelli</span>
             <input type="number" id="md_count" min="1" max="50" value="${d.levels.length}" style="width:76px;" aria-label="Quanti livelli">` : `
             <button type="button" class="btn-ghost" id="md_addLevel">+ Aggiungi livello</button>`}
-          <label class="btn-ghost medal-multi">Carica più nastrini insieme
+          <label class="btn-ghost medal-multi">Carica più ${isMedalPlate() ? 'targhette' : 'nastrini'} insieme
             <input type="file" accept="image/*" multiple id="md_multi">
           </label>
         </div>
-        <p class="small muted" style="margin:-6px 0 10px;">I file vanno, in ordine di nome, ai livelli ancora senza nastrino; se avanzano si aggiungono livelli.</p>
+        <p class="small muted" style="margin:-6px 0 10px;">I file vanno, in ordine di nome, ai livelli ancora senza immagine; se avanzano si aggiungono livelli.</p>
         ${isMedalCounter() ? `
           <div class="medal-template">
             <label for="md_template">Testo modello: {n} = numero, {missioni} = "una missione", "due missioni"..., {titolo} = titolo</label>
@@ -1341,7 +1375,7 @@
   function medalLevelHtml(level, index) {
     const d = medalDraft;
     const fixed = MEDAL_FIXED_CONDITIONS[level.codiceOriginale];
-    const src = level.file ? level.preview : medalImageSrc(level.immagineNastrino);
+    const src = level.file ? level.preview : medalImageSrc(level[medalImageField()]);
     const ownTitle = !isMedalSingle() && !isMedalCounter() || !!level.titolo || (!d.isNew && !d.titolo);
 
     let condition = '';
@@ -1357,10 +1391,11 @@
     return `
       <div class="medal-level">
         <div class="medal-level-ribbon">
-          <label class="medal-drop" title="Scegli il nastrino">
-            ${medalThumbHtml(src, '+ nastrino')}
+          <label class="medal-drop" title="Scegli l'immagine">
+            ${medalThumbHtml(src, isMedalPlate() ? 'Solo testo (+ immagine)' : '+ nastrino')}
             <input type="file" accept="image/*" data-medal-file="${index}">
           </label>
+          ${isMedalPlate() && src ? `<button type="button" class="btn-ghost medal-small-btn" data-clear-image="${index}">Togli immagine</button>` : ''}
           ${level.note ? `<span class="medal-warning small">${escapeHtml(level.note)}</span>` : ''}
         </div>
         <div class="medal-level-condition">${condition}</div>
@@ -1378,6 +1413,8 @@
           <button type="button" class="btn-ghost medal-remove" data-remove-level="${index}" title="Togli livello" aria-label="Togli livello">✕</button>`}
       </div>`;
   }
+
+  const medalPlace = tipo => (tipo.match(/_(TARGA|WINGS)$/) || [''])[0];
 
   function renderMedalLevels() {
     document.getElementById('medalLevels').innerHTML = medalDraft.levels.map(medalLevelHtml).join('');
@@ -1500,6 +1537,16 @@
       syncMedalColumnName();
       renderMedalEditor();
 
+    } else if (el.id === 'md_retired') {
+      medalDraft.ritirata = el.checked;
+
+    } else if (el.id === 'md_place') {
+      /* Il nastrino già salvato resta nel foglio: si può tornare indietro.
+         Un'immagine scelta ma non salvata era per l'altra posizione. */
+      medalDraft.tipo = medalDraft.tipo.replace(/_(TARGA|WINGS)$/, '') + el.value;
+      medalDraft.levels.forEach(level => { level.file = null; level.note = ''; });
+      renderMedalEditor();
+
     } else if (el.id === 'md_stat') {
       medalDraft.newColumn = el.value === '__new__';
       if (!medalDraft.newColumn) medalDraft.statistica = el.value;
@@ -1513,7 +1560,7 @@
     } else if (el.id === 'md_multi') {
       const files = [...el.files].sort((a, b) => a.name.localeCompare(b.name, 'it', { numeric: true }));
       for (const file of files) {
-        let level = medalDraft.levels.find(l => !l.file && !medalImageSrc(l.immagineNastrino));
+        let level = medalDraft.levels.find(l => !l.file && !medalImageSrc(l[medalImageField()]));
         if (!level) {
           addMedalLevel();
           level = medalDraft.levels[medalDraft.levels.length - 1];
@@ -1551,6 +1598,10 @@
       addMedalLevel();
     } else if (el.dataset.removeLevel) {
       removeMedalLevel(Number(el.dataset.removeLevel));
+    } else if (el.dataset.clearImage) {
+      const level = medalDraft.levels[Number(el.dataset.clearImage)];
+      level.file = null;
+      level.immagineTarga = '';
     } else if (el.dataset.useCommon) {
       medalDraft.levels[Number(el.dataset.useCommon)].immagineDettaglio = '';
     } else if (el.dataset.generate) {
@@ -1641,7 +1692,7 @@
     const d = medalDraft;
     validateMedalDraft();
 
-    const missing = d.levels.filter(l => !l.file && !medalImageSrc(l.immagineNastrino)).length;
+    const missing = isMedalPlate() || d.ritirata ? 0 : d.levels.filter(l => !l.file && !medalImageSrc(l.immagineNastrino)).length;
     if (missing && !confirm(`${missing} livelli non hanno il nastrino: chi li raggiunge non vedrà la medaglia. Salvare lo stesso?`)) return false;
     if (d.removed.length && !confirm(`Verranno eliminati ${d.removed.length} livelli già presenti (${d.removed.map(l => l.codiceOriginale).join(', ')}). Continuare?`)) return false;
 
@@ -1659,7 +1710,8 @@
     for (const level of d.levels) {
       if (!level.file) continue;
       status(`Carico le immagini ${++done}/${total}...`);
-      await uploadMedalImage(level, 'immagineNastrino', isMedalBadge() || d.tipo.includes('WINGS') ? 'badges' : 'ribbons', level.codice, 400, 0.82);
+      const folder = isMedalPlate() ? 'targhette' : isMedalBadge() || d.tipo.includes('WINGS') ? 'badges' : 'ribbons';
+      await uploadMedalImage(level, medalImageField(), folder, level.codice, isMedalPlate() ? 420 : 400, 0.85);
     }
 
     status('Salvo...');
@@ -1669,6 +1721,7 @@
       titolo: d.titolo,
       immagineDettaglio: d.immagineDettaglio,
       regolamento: d.regolamento,
+      ritirata: !!d.ritirata,
       creaColonna: d.newColumn,
       livelli: d.levels.map(l => ({
         _row: l._row || null,
@@ -1676,6 +1729,7 @@
         codice: l.codice,
         valore: d.tipo.includes('BOOL') ? 'TRUE' : l.valore,
         immagineNastrino: l.immagineNastrino,
+        immagineTarga: l.immagineTarga,
         descrizione: l.descrizione,
         titolo: l.titolo,
         immagineDettaglio: l.immagineDettaglio

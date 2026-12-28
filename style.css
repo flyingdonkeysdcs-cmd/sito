@@ -5630,7 +5630,7 @@ section[id]{
 
   /* Petto destro del pilota */
   left: calc(50% - 115px);
-  bottom: 610px;
+  bottom: 619px;
 
   transform: translateX(-50%);
 
@@ -5899,6 +5899,108 @@ section[id]{
     user-select: none;
   }
 
+}
+
+
+/* ==========================================================
+   TARGHETTE
+   Soprannome sotto il brevetto; targhette brevetto sul
+   taschino destro, sotto la patta. Se non c'è un'immagine il
+   testo è disegnato in SVG (plateSVG in pilota.js).
+   ========================================================== */
+
+.pilot-nameplate[hidden],
+.pilot-plates[hidden] {
+  display: none !important;
+}
+
+.pilot-nameplate svg,
+.pilot-plate svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  font-family: 'Montserrat', sans-serif;
+  font-weight: 700;
+}
+
+.pilot-nameplate {
+  background: linear-gradient(180deg, #2b2d30, #0d0e10 55%, #17181a);
+  border: 0.6px solid #aeb4ba;
+  border-radius: 1.5px;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.6);
+}
+
+.pilot-nameplate svg {
+  fill: #f2f4f6;
+}
+
+.pilot-plate {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(180deg, #f0d891, #c79a3f 45%, #a87c29 60%, #dcbc68);
+  border: 0.6px solid #6f5015;
+  border-radius: 1.5px;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.55), inset 0 0.5px 0 rgba(255,255,255,0.55);
+}
+
+.pilot-plate svg {
+  fill: #2a1c05;
+}
+
+.pilot-plate-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.pilot-plates {
+  display: flex;
+  gap: 3px;
+}
+
+@media (min-width: 641px) {
+  .pilot-nameplate,
+  .pilot-plates {
+    position: absolute;
+    left: calc(50% - 115px);
+    width: 84px;
+    transform: translateX(-50%);
+    z-index: 2;
+  }
+
+  .pilot-nameplate {
+    top: 241px;
+    height: 13px;
+  }
+
+  .pilot-plates {
+    top: 317px;
+    flex-direction: column;
+  }
+
+  .pilot-plate-slot {
+    width: 84px;
+    height: 18px;
+  }
+}
+
+@media (max-width: 640px) {
+  .pilot-nameplate {
+    display: none;
+  }
+
+  .pilot-plates {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 14px;
+  }
+
+  .pilot-plate-slot {
+    width: 154px;
+    height: 33px;
+  }
 }
 
 

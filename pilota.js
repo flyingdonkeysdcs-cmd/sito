@@ -35,6 +35,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const pilotStats         = document.getElementById('pilotStats');
   const pilotMedals        = document.getElementById('pilotMedals');
   const pilotBadges        = document.getElementById('pilotBadges');
+  const pilotPlates        = document.getElementById('pilotPlates');
+  const pilotNameplate     = document.getElementById('pilotNameplate');
   const pilotWingsElement  = document.getElementById('pilotWings');
   const pilotProfileImage  = document.getElementById('pilotProfileImage');
   const pilotAircraftLogo  = document.getElementById('pilotAircraftLogo');
@@ -584,6 +586,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const MAX_RIBBONS = 20;
   const MAX_BADGES  = 3;
   const MAX_WINGS   = 1;
+  const MAX_PLATES  = 4;
 
   /* Rack nastrini: righe basse da 3, righe alte (bavero) da 2 */
   const LOWER_ROWS = 5;
@@ -606,7 +609,8 @@ document.addEventListener('DOMContentLoaded', () => {
        A med                 codice medaglia (es. FCR, FCR_VET, ASTRA)
        B statistica          nome della colonna nel foglio Statistiche
        C tipo                BOOL / TESTO / NUM, con eventuali suffissi
-                             BADGE (abilitazione) o WINGS (brevetto)
+                             BADGE (abilitazione), WINGS (brevetto)
+                             o TARGA (targhetta sul taschino destro)
        D valore              valore atteso / soglia numerica
        F img                 immagine del nastrino
        G descrizione         testo del popup
@@ -614,6 +618,9 @@ document.addEventListener('DOMContentLoaded', () => {
        I titolo              titolo del popup
        K regolamento         come si ottiene (uguale su tutte le righe
                              della stessa medaglia)
+       L ritirata            SI = tolta dal medagliere
+       M imgTarga            immagine della targhetta (facoltativa:
+                             senza, si scrive il titolo)
   ------------------------------------------------------------ */
 
   function parseMedalRules(rulesRows) {
@@ -626,8 +633,17 @@ document.addEventListener('DOMContentLoaded', () => {
       descrizione:       String(row[6] || '').trim(),
       immagineDettaglio: String(row[7] || '').trim(),
       titolo:            String(row[8] || '').trim(),
-      regolamento:       String(row[10] || '').trim()
-    }));
+      regolamento:       String(row[10] || '').trim(),
+      ritirata:          ['si', 'sì', 'true', 'vero', 'x'].includes(normalize(row[11])),
+      imgTarga:          String(row[12] || '').trim()
+    }))
+      .filter(rule => !rule.ritirata);
+  }
+
+
+  /* Una targhetta può non avere immagine: si disegna col titolo */
+  function canShow(rule) {
+    return !!rule.img || rule.tipo.includes('TARGA');
   }
 
 
@@ -693,7 +709,7 @@ document.addEventListener('DOMContentLoaded', () => {
     /* --- Regole BOOL e TESTO --- */
     rules.forEach(rule => {
 
-      if (!rule.med || !rule.img || !rule.statistica) return;
+      if (!rule.med || !canShow(rule) || !rule.statistica) return;
 
       if (SPECIAL_MEDALS.includes(rule.med)) return;
 
@@ -734,7 +750,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (isVet) {
       const fcrVet = rules.find(rule => rule.med === 'FCR_VET');
 
-      if (fcrVet && fcrVet.img) {
+      if (fcrVet && canShow(fcrVet)) {
         medals.unshift(fcrVet);
       }
     }
@@ -763,7 +779,7 @@ document.addEventListener('DOMContentLoaded', () => {
         )
         .sort((a, b) => toNumber(b.valore) - toNumber(a.valore));
 
-      if (candidates[0] && candidates[0].img) {
+      if (candidates[0] && canShow(candidates[0])) {
         medals.push(candidates[0]);
       }
     });
@@ -787,7 +803,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const astraCode = astraValue === maxAstraValue ? 'ASTRA_MAJ' : 'ASTRA';
       const astraRule = rules.find(rule => rule.med === astraCode);
 
-      if (astraRule && astraRule.img) {
+      if (astraRule && canShow(astraRule)) {
         medals.push(astraRule);
       }
     }
@@ -798,20 +814,25 @@ document.addEventListener('DOMContentLoaded', () => {
 
   /* ---------- 5c. Rendering sulla divisa ---------- */
 
+  /* Dati letti dal popup (setupRibbonPopup) */
+  function medalPopupData(rule, imageUrl) {
+    return `
+        data-title="${escapeHTML(rule.titolo || rule.med || '')}"
+        data-description="${escapeHTML(rule.descrizione || '')}"
+        data-rules="${escapeHTML(rule.regolamento || '')}"
+        data-image="${escapeHTML(imageUrl)}"
+        data-extra="${escapeHTML(safeAssetUrl(rule.immagineDettaglio))}"`;
+  }
+
   /* <img> cliccabile che apre il popup del nastrino */
-  function medalImageHTML(rule, extraClass) {
-    const imageUrl = safeAssetUrl(rule.img);
-    const extraImageUrl = safeAssetUrl(rule.immagineDettaglio);
+  function medalImageHTML(rule, extraClass, image = rule.img) {
+    const imageUrl = safeAssetUrl(image);
 
     return `<img
         src="${escapeHTML(imageUrl)}"
         alt="${escapeHTML(rule.med || '')}"
         class="${extraClass}"
-        data-title="${escapeHTML(rule.titolo || rule.med || '')}"
-        data-description="${escapeHTML(rule.descrizione || '')}"
-        data-rules="${escapeHTML(rule.regolamento || '')}"
-        data-image="${escapeHTML(imageUrl)}"
-        data-extra="${escapeHTML(extraImageUrl)}"
+        ${medalPopupData(rule, imageUrl)}
         loading="lazy"
         decoding="async">`;
   }
@@ -899,6 +920,63 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
 
+  /* Testo inciso su una targhetta, rimpicciolito finché ci sta.
+     I testi lunghi vanno su due righe. */
+  function plateSVG(value, width, height, maxFont) {
+    const text = String(value || '').trim().toUpperCase();
+    let lines = [text];
+
+    if (text.length > 18 && text.includes(' ')) {
+      const spaces = [...text.matchAll(/ /g)].map(match => match.index);
+      const middle = text.length / 2;
+      const cut = spaces.sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle))[0];
+      lines = [text.slice(0, cut), text.slice(cut + 1)];
+    }
+
+    const longest = Math.max(1, ...lines.map(line => line.length));
+    const size = Math.min(maxFont, (width - 8) / (longest * 0.76), (height - 3) / (lines.length * 1.05));
+
+    const rows = lines.map((line, index) => {
+      const y = height / 2 + (index - (lines.length - 1) / 2) * size * 1.12 + size * 0.36;
+      return `<text x="${width / 2}" y="${y.toFixed(2)}" font-size="${size.toFixed(2)}" text-anchor="middle">${escapeHTML(line)}</text>`;
+    }).join('');
+
+    return `<svg viewBox="0 0 ${width} ${height}" aria-hidden="true">${rows}</svg>`;
+  }
+
+
+  /* Targhetta col soprannome, sotto il brevetto. Le parti fra
+     parentesi non si incidono: "Chill(Marco97)" -> CHILL */
+  function renderNameplate() {
+    if (!pilotNameplate) return;
+
+    const nickname = selectedPilot.replace(/\(.*?\)/g, '').trim() || selectedPilot;
+    pilotNameplate.innerHTML = plateSVG(nickname, 84, 13, 8.5);
+    pilotNameplate.setAttribute('aria-label', 'Targhetta: ' + nickname);
+    pilotNameplate.hidden = false;
+  }
+
+
+  /* Targhette brevetto sul taschino destro */
+  function renderPlates(plates) {
+    if (!pilotPlates) return;
+
+    pilotPlates.innerHTML = plates.slice(0, MAX_PLATES).map(rule => {
+      if (safeAssetUrl(rule.imgTarga)) {
+        return `<div class="pilot-plate-slot">${medalImageHTML(rule, 'ribbon-clickable pilot-plate-image', rule.imgTarga)}</div>`;
+      }
+
+      const title = rule.titolo || rule.med;
+      return `<div class="pilot-plate-slot">
+        <div class="ribbon-clickable pilot-plate" role="button" tabindex="0" aria-label="${escapeHTML(title)}"
+          ${medalPopupData(rule, '')}>${plateSVG(title, 84, 18, 6.5)}</div>
+      </div>`;
+    }).join('');
+
+    pilotPlates.hidden = plates.length === 0;
+  }
+
+
   function renderRibbonRack(ribbons) {
     const visibleMedals = visibleOnly(ribbons, MAX_RIBBONS);
 
@@ -946,15 +1024,18 @@ document.addEventListener('DOMContentLoaded', () => {
     /* Separazione per tipo:
        - BADGE -> abilitazioni (sotto il rack)
        - WINGS -> brevetto (sopra il taschino)
+       - TARGA -> targhette (sul taschino destro)
        - tutto il resto -> nastrini */
     const ribbons = medals.filter(
-      rule => !rule.tipo.includes('BADGE') && !rule.tipo.includes('WINGS')
+      rule => !['BADGE', 'WINGS', 'TARGA'].some(kind => rule.tipo.includes(kind))
     );
     const badges = medals.filter(rule => rule.tipo.includes('BADGE'));
     const wings  = medals.filter(rule => rule.tipo.includes('WINGS'));
 
     renderWings(wings);
     renderBadges(badges);
+    renderPlates(medals.filter(rule => rule.tipo.includes('TARGA')));
+    renderNameplate();
     renderRibbonRack(ribbons);
     setupRibbonPopup();
   }
@@ -974,6 +1055,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const closeRibbonModal       = document.getElementById('closeRibbonModal');
 
     document.querySelectorAll('.ribbon-clickable').forEach(ribbon => {
+      ribbon.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          ribbon.click();
+        }
+      });
+
       ribbon.addEventListener('click', () => {
 
         if (
@@ -987,6 +1075,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         ribbonModalImage.src = ribbon.dataset.image || '';
+        ribbonModalImage.style.display = ribbon.dataset.image ? '' : 'none';
         ribbonModalTitle.textContent = ribbon.dataset.title || '';
         ribbonModalDescription.textContent = ribbon.dataset.description || '';
 

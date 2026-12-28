@@ -134,3 +134,21 @@ Per una nuova campagna:
 Ogni pilota porta solo il livello più alto raggiunto. Un livello senza
 nastrino non mostra niente a chi lo raggiunge. Eliminare una medaglia
 non elimina la colonna del Roster né le immagini.
+### Togliere una medaglia obsoleta
+
+Apri la medaglia, spunta **Ritirata dal medagliere** e salva: sparisce
+da tutte le divise e non viene più assegnata né annunciata. Dati e
+immagini restano e la medaglia passa in fondo all'elenco; togliendo la
+spunta torna com'era. **Elimina medaglia** invece cancella le righe dal
+foglio.
+
+### Nastrino, targhetta o brevetto
+
+**Dove compare sulla divisa** sposta una medaglia fra i nastrini e le
+**targhette brevetto** sul taschino destro. Senza immagine la targhetta
+è dorata con inciso il titolo; un'immagine propria va bene a circa
+420×90. Ogni divisa ne mostra al massimo 4, nell'ordine del foglio. Il
+nastrino resta salvato, quindi si può tornare indietro.
+
+La targhetta nera sotto il brevetto riporta da sola il nome del Roster,
+senza le parti fra parentesi.
