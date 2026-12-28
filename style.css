@@ -5947,11 +5947,18 @@ section[id]{
   fill: #2a1c05;
 }
 
+.pilot-plate-slot.has-image {
+  height: auto !important;
+}
+
+/* Proporzioni originali, entro la larghezza e l'altezza disponibili */
 .pilot-plate-image {
   display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: var(--plate-image-height, 18px);
+  margin: 0 auto;
 }
 
 .pilot-plates {
@@ -5993,8 +6000,13 @@ section[id]{
   .pilot-plates {
     flex-wrap: wrap;
     justify-content: center;
+    align-items: center;
     gap: 8px;
     margin-top: 14px;
+  }
+
+  .pilot-plate-image {
+    max-height: 90px;
   }
 
   .pilot-plate-slot {

@@ -1311,7 +1311,7 @@
       </div>
 
       <h3 class="medal-levels-title">${isMedalPlate() ? 'Targhetta e testo' : isMedalSingle() ? 'Nastrino e testo' : 'Livelli: un nastrino e un testo ciascuno'}</h3>
-      ${isMedalPlate() ? '<p class="small muted" style="margin:-6px 0 10px;">Senza immagine la targhetta è dorata con inciso il titolo. Per un\'immagine tua: circa 420×90. Sul taschino ne stanno 4.</p>' : ''}
+      ${isMedalPlate() ? '<p class="small muted" style="margin:-6px 0 10px;">Senza immagine la targhetta è dorata con inciso il titolo. Un\'immagine tua mantiene le sue proporzioni: vanno bene sia una targhetta (420×90) sia un distintivo più alto, meglio con sfondo trasparente e senza bordi vuoti. Sul taschino ne stanno 4: più sono, più si rimpiccioliscono.</p>' : ''}
 
       ${isMedalSingle() ? '' : `
         <div class="toolbar">
@@ -1658,7 +1658,12 @@
     if (!medalText(d.titolo) && d.levels.some(l => !medalText(l.titolo))) throw new Error('Manca il titolo.');
 
     const key = medalKey(d.statistica) + '|' + d.tipo;
-    if (key !== d.key && buildMedalGroups().some(g => g.key === key)) {
+    /* Un contatore può alimentare una medaglia sola, nastrino o targhetta */
+    const taken = buildMedalGroups().some(g => g.key !== d.key && (
+      g.key === key ||
+      (isMedalCounter() && g.tipo.includes('NUM') && medalKey(g.statistica) === medalKey(d.statistica))
+    ));
+    if (taken) {
       throw new Error(`"${d.statistica}" ha già la sua medaglia: aprila dall'elenco per aggiungere livelli.`);
     }
     if (d.newColumn && medalColumnExists(d.statistica)) {

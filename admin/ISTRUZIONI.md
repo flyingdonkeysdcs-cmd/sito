@@ -146,8 +146,8 @@ foglio.
 
 **Dove compare sulla divisa** sposta una medaglia fra i nastrini e le
 **targhette brevetto** sul taschino destro. Senza immagine la targhetta
-è dorata con inciso il titolo; un'immagine propria va bene a circa
-420×90. Ogni divisa ne mostra al massimo 4, nell'ordine del foglio. Il
+è dorata con inciso il titolo; un'immagine propria mantiene le sue
+proporzioni (targhetta 420×90 o distintivo più alto). Ogni divisa ne mostra al massimo 4, nell'ordine del foglio. Il
 nastrino resta salvato, quindi si può tornare indietro.
 
 La targhetta nera sotto il brevetto riporta da sola il nome del Roster,

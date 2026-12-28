@@ -961,9 +961,18 @@ document.addEventListener('DOMContentLoaded', () => {
   function renderPlates(plates) {
     if (!pilotPlates) return;
 
-    pilotPlates.innerHTML = plates.slice(0, MAX_PLATES).map(rule => {
+    const visible = plates.slice(0, MAX_PLATES);
+
+    /* Le targhette di solo testo sono alte 18; le immagini si dividono
+       lo spazio che resta sul taschino, mantenendo le proporzioni */
+    const images = visible.filter(rule => safeAssetUrl(rule.imgTarga)).length;
+    const free = 84 - 3 * (visible.length - 1) - 18 * (visible.length - images);
+    const imageHeight = images ? Math.max(18, Math.min(56, Math.floor(free / images))) : 18;
+    pilotPlates.style.setProperty('--plate-image-height', imageHeight + 'px');
+
+    pilotPlates.innerHTML = visible.map(rule => {
       if (safeAssetUrl(rule.imgTarga)) {
-        return `<div class="pilot-plate-slot">${medalImageHTML(rule, 'ribbon-clickable pilot-plate-image', rule.imgTarga)}</div>`;
+        return `<div class="pilot-plate-slot has-image">${medalImageHTML(rule, 'ribbon-clickable pilot-plate-image', rule.imgTarga)}</div>`;
       }
 
       const title = rule.titolo || rule.med;

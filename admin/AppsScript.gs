@@ -505,18 +505,17 @@ function saveMedalGroup(payload) {
       if (isNew && otherCodes.has(code)) throw new Error('Codice già usato da un\'altra medaglia: ' + level.codice);
     });
 
-    /* Piloti che hanno ora un livello rinominato o eliminato: dopo il
-       salvataggio non vanno annunciati di nuovo su Discord */
-    const changedCodes = new Set(
-      removed
-        .concat(existing.filter(level => medalNormalize(level.codice) !== medalNormalize(level.codiceOriginale)))
-        .map(level => medalNormalize(level.codiceOriginale))
-    );
-    const silentPilots = changedCodes.size
+    /* Chi ha ora quali livelli di questa medaglia (solo se esiste già):
+       serve a non annunciare i cambi dovuti alle regole */
+    const newCodes = {}; // codice attuale -> codice dopo il salvataggio
+    existing.forEach(level => { newCodes[medalNormalize(level.codiceOriginale)] = medalNormalize(level.codice); });
+    removed.forEach(level => { newCodes[medalNormalize(level.codiceOriginale)] = ''; });
+
+    const heldBefore = touchedRows.length
       ? new Set(computeAllMedals()
-          .filter(item => changedCodes.has(medalNormalize(item.rule.med)))
-          .map(item => item.pilota))
-      : new Set();
+          .filter(item => medalNormalize(item.rule.med) in newCodes)
+          .map(item => medalNormalize(item.pilota) + '|' + medalNormalize(item.rule.med)))
+      : null;
 
     /* --- Scrittura --- */
 
@@ -580,8 +579,8 @@ function saveMedalGroup(payload) {
 
     SpreadsheetApp.flush();
 
-    if (silentPilots.size) {
-      registerMedalsSilently(silentPilots, statistica || text(before[removed[0]._row - 1][1]));
+    if (heldBefore && levels.length && !payload.ritirata) {
+      syncAnnouncementsAfterRuleChange(levels, newCodes, heldBefore);
     }
 
     return { salvati: levels.length, eliminati: removed.length, colonnaCreata: columnCreated };
@@ -630,24 +629,62 @@ function ensureRosterMedalColumn(name, tipo) {
 }
 
 
-/* Segna come già annunciate le medaglie attuali di questi piloti per
-   una statistica (dopo aver rinominato o eliminato dei livelli) */
-function registerMedalsSilently(pilots, statistica) {
+/*
+ * Dopo una modifica alle regole di una medaglia già esistente
+ * allinea il foglio MedaglieAnnunciate, senza scrivere su Discord:
+ *   - i livelli che un pilota ha ora solo perché è cambiata la regola
+ *     vengono registrati come già annunciati;
+ *   - i livelli a soglia più alta di quello che ha ora vengono tolti
+ *     dal registro, così l'annuncio esce quando li raggiunge davvero.
+ * Le medaglie che aspettavano già l'annuncio restano in attesa.
+ */
+function syncAnnouncementsAfterRuleChange(levels, newCodes, heldBefore) {
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.medalAnnouncements);
   if (!sheet) return;
 
-  const known = new Set(
-    sheet.getDataRange().getDisplayValues().slice(1)
-      .map(row => medalNormalize(row[0]) + '|' + medalNormalize(row[1]))
-  );
+  const codes = new Set(levels.map(level => medalNormalize(level.codice)));
+  const now = computeAllMedals().filter(item => codes.has(medalNormalize(item.rule.med)));
 
-  computeAllMedals()
-    .filter(item =>
-      pilots.has(item.pilota) &&
-      medalNormalize(item.rule.statistica) === medalNormalize(statistica) &&
-      !known.has(medalNormalize(item.pilota) + '|' + medalNormalize(item.rule.med))
-    )
-    .forEach(item => sheet.appendRow([item.pilota, item.rule.med, item.rule.titolo, 'regola modificata']));
+  /* Soglie dei livelli numerici e livello attuale di ogni pilota */
+  const thresholds = {};
+  readMedalRulesForAnnouncements().forEach(rule => {
+    const code = medalNormalize(rule.med);
+    if (codes.has(code) && rule.tipo.includes('NUM')) thresholds[code] = medalNumber(rule.valore);
+  });
+  const reached = {};
+  now.forEach(item => {
+    const code = medalNormalize(item.rule.med);
+    if (code in thresholds) reached[medalNormalize(item.pilota)] = thresholds[code];
+  });
+
+  const rows = sheet.getDataRange().getDisplayValues();
+  const known = new Set();
+  const obsolete = [];
+
+  rows.forEach((row, index) => {
+    if (index === 0) return;
+    const pilot = medalNormalize(row[0]);
+    const code = medalNormalize(row[1]);
+    if (code in thresholds && thresholds[code] > (reached[pilot] || 0)) obsolete.push(index + 1);
+    else known.add(pilot + '|' + code);
+  });
+
+  /* Livelli già posseduti prima, con il codice eventualmente cambiato */
+  const waiting = new Set();
+  const knownBefore = new Set(rows.slice(1).map(row => medalNormalize(row[0]) + '|' + medalNormalize(row[1])));
+  heldBefore.forEach(key => {
+    const cut = key.lastIndexOf('|');
+    const code = newCodes[key.slice(cut + 1)];
+    if (code && !knownBefore.has(key)) waiting.add(key.slice(0, cut) + '|' + code);
+  });
+
+  obsolete.reverse().forEach(rowNumber => sheet.deleteRow(rowNumber));
+
+  now.forEach(item => {
+    const key = medalNormalize(item.pilota) + '|' + medalNormalize(item.rule.med);
+    if (known.has(key) || waiting.has(key)) return;
+    sheet.appendRow([item.pilota, item.rule.med, item.rule.titolo, 'regola modificata']);
+  });
 }
 
 

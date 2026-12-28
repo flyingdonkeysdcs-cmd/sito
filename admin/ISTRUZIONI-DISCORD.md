@@ -74,3 +74,7 @@ Se in un controllo ci sono più di 15 medaglie nuove (per esempio dopo aver aggi
 ## Se si cambia la logica delle medaglie
 
 Il calcolo è scritto due volte: in `pilota.js` (sezione 5b, per la divisa sul sito) e in `admin/AppsScript.gs` (`computeMedalsForPilot`, per gli annunci). Le **regole** del foglio valgono per entrambi senza toccare il codice; solo se si cambia il **modo** di calcolarle (medaglie speciali come FCR Veterano o Astra) vanno aggiornati tutti e due.
+
+## Se si cambiano le regole dal portale
+
+Cambiare soglie, codici o livelli di una medaglia esistente **non fa partire annunci**: i livelli che ne risultano vengono registrati come "regola modificata", e quelli che un pilota non ha più tornano annunciabili per quando li raggiungerà davvero. Una medaglia nuova viene invece annunciata a chi la possiede già. Se le soglie si cambiano a mano nel foglio questa protezione non c'è.
